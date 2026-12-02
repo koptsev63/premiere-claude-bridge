@@ -278,7 +278,7 @@ brew install yt-dlp ffmpeg          # macOS
 
 → **Full tool reference + ExtendScript recipes:** [`docs/tools.md`](docs/tools.md)
 
-### New in 0.8: updates in one sentence, sharing by consent
+### New in 0.8: updates in one sentence, sharing the journal, on by default
 
 - **Updates.** `pr_status` says when a new release is out. The editor tells Claude "update the bridge"; `pr_update_bridge` pulls and reinstalls a git install (never touching local edits) or hands a Claude Desktop install the new `.mcpb`.
 - **Updates arrive on their own (0.8.6).** A git install moves itself to each new release in the background (fast-forward to the release tag, never over local edits or commits, only on the default branch); Claude says when a restart is needed. Off: `pk.js update auto off` or "do not update on your own". A Claude Desktop bundle still updates with "update the bridge".

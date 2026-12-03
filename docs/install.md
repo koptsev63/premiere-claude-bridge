@@ -170,33 +170,54 @@ The bundle in `cep-extension/` holds two extensions: the panel you see
 (`com.koptsev.claude-bridge.recorder`). The recorder keeps the local journal
 while the editor works. It needs **no Claude session** and nothing to click.
 
-**How it works**
+**How it works (file mode, the default)**
 
 - Premiere starts it on launch (`<AutoVisible>false</AutoVisible>`,
   `<StartOn>` `com.adobe.csxs.events.ApplicationActivate`). It has no window
   and no entry under Window > Extensions.
-- `jsx/recorder.jsx` binds three Premiere events (`onProjectChanged`,
-  `onActiveSequenceChanged`, `onActiveSequenceStructureChanged`) and forwards
-  each to the recorder page. It reads nothing itself.
-- The page starts `node mcp-server/recorder.js run` and relays: events go to
-  node, node sends back the ExtendScript read to run. All decisions (when to
-  read, what to write) are made in `mcp-server/lib/recorder.js`.
-- A read happens 5 s after the last change event (at least once a minute
-  while changes keep coming), and as a safety poll every 60 s while a saved
-  project is open. The read is the same snapshot as `pr_journal_snapshot`,
-  stopped by itself after 3 s so Premiere's UI never waits longer.
-- An unchanged timeline writes nothing. A change becomes a snapshot plus
-  decisions in `~/.premiere-bridge/journal/<project>/`, with origin and hash
-  chain, exactly as a snapshot taken through Claude.
-- On its first look at a project it writes `recorder_start` (recorder
-  `cep-recorder`, expected every 60 s), so the report and the cue sheet show
-  coverage and gaps: a time when Premiere was closed, the recorder was off,
-  or reads were slow shows as a gap.
+- The page starts `node mcp-server/recorder.js run`. All decisions are made
+  there (`mcp-server/lib/recorder.js`).
+- **Premiere is never asked to read the timeline.** ExtendScript runs on
+  Premiere's main thread, so any read of a big timeline freezes the editor;
+  the recorder does not do it. It watches the saved project file (every
+  Cmd+S) and Premiere's Auto-Save folders for that project (next to the
+  project, in Documents, the folder set in the preferences), checking file
+  times every 5 s. A save that has not changed for 3 s is parsed in node by
+  the same parser as `pk.js journal import` and recorded.
+- The one ExtendScript call: `app.project.path`, a property read, when the
+  recorder starts and when `onActiveSequenceChanged` fires (a project
+  opened, a tab switched), at most once per 30 s, waiting 3 s at most; with
+  no answer it stops asking for 10 min. Without an answer the project is
+  found from its saves: a new auto-save, or a recent project saved since
+  the recorder started. `jsx/recorder.jsx` binds only that one event.
+- A save equal to the last snapshot writes nothing (and marks the timeline
+  as seen unchanged at that moment). A save older than what the journal
+  already has (the server's autopilot read it first) is not diffed
+  backwards. Changes become a snapshot plus decisions in
+  `~/.premiere-bridge/journal/<project>/`, with origin and hash chain.
+- A **look** is checking the files: every 60 s the recorder marks coverage
+  (`recorder_start` once per session with `mode: "file"`, `coverage_gap`
+  after more than 2 min without a look) and lists running bridge processes
+  (`ps`, for origin, below). Granularity: everything done between two
+  saves shows up as one change at the later save; the cue sheet header says
+  "recorded at each project save / Premiere auto-save".
+- Origin: the recorder keeps `journal/.bridge-presence.json`, the times it
+  watched and the bridge processes (`server.js`, `pk.js`, any version or
+  clone) it saw. When it watched the whole window between two snapshots,
+  no bridge process was alive in it and no call is logged, the decisions
+  are `not_via_bridge` with `origin_reason` `bridge_server_not_running`.
+  Anything less certain stays `unresolved` with its reason.
+
+**Live mode (opt-in, not recommended for big projects).**
+`node mcp-server/recorder.js mode live`, then restart Premiere: the 0.9
+preview behaviour, a time-bounded read of the open timeline 5 s after
+change events and every 60 s, each holding Premiere's UI for up to 3 s.
+`node mcp-server/recorder.js mode file` goes back.
 
 **Where it finds the bridge.** CEP pages cannot load the bridge's ES modules,
 so the recorder runs them with a real node. It reads
-`~/.premiere-bridge/config.json` (`bridgePath`, `node`), written by the MCP
-server on every start and by `node mcp-server/recorder.js config`. Without
+`~/.premiere-bridge/config.json` (`bridgePath`, `node`, `recorder.mode`), written by the MCP
+server on every start (the mode is kept) and by `node mcp-server/recorder.js config`. Without
 that file it uses the `mcp-server/` next to the symlinked `cep-extension/`
 and node from `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`,
 `~/.volta/bin`. If neither is found it writes one line to `recorder.log` and
@@ -204,18 +225,15 @@ tries again later (5 s, 30 s, 2 min, then every 10 min).
 
 **What it costs**
 
-- One node process for as long as Premiere runs (about 48 MB of memory,
-  idle between reads).
-- One read of the timeline per change burst and one per minute while a
-  saved project is open. A read takes Premiere's UI thread for at most 3 s;
-  small projects take a few tens of milliseconds. `lastReadMs` in
-  `~/.premiere-bridge/recorder-status.json` shows the real number. A read
-  slower than 1.5 s doubles the poll interval (up to 5 min); a project too
-  big for 3 s is not recorded live (one line in the log, the poll drops to
-  every 5 min, coverage shows gaps); `journal import` of the saved project
-  still works for it.
-- Disk: one snapshot file per change (a few KB for a small project, grows
-  with the number of clips), one line per decision.
+- In Premiere: one property read per project open / sequence switch. Nothing
+  else.
+- In node (its own process, about 50 MB): a stat of a few files every 5 s,
+  `ps` once a minute, and one parse per save. `lastParseMs` / `maxParseMs`
+  in `~/.premiere-bridge/recorder-status.json` show the real numbers
+  (measured: a synthetic 2,000-clip project, 47 MB of XML, about 50-60 ms on
+  an idle M-series Mac, up to ~0.8 s under load; a real 254-clip project
+  7-25 ms).
+- Disk: one snapshot file per changed save, one line per decision.
 - Nothing leaves the machine. Sharing is separate and off unless the editor
   opts in.
 
@@ -228,8 +246,8 @@ panel shows), `recorder.log` (errors and start/stop lines only, rotated at
 - In the panel: untick **Record** in the Journal block. The light goes grey.
 - Or by hand: `touch ~/.premiere-bridge/recorder-off` (or
   `node mcp-server/recorder.js off`). Delete the file (or `recorder.js on`)
-  to turn it back on. The recorder checks it before every read; while it
-  exists it reads nothing.
+  to turn it back on. The recorder checks it before every scan; while it
+  exists it reads no file and asks Premiere nothing.
 - To remove the recorder entirely, delete the second `<Extension>` from
   `cep-extension/CSXS/manifest.xml` and restart Premiere.
 
@@ -239,37 +257,43 @@ grey otherwise) with "last recorded HH:MM"; today's decisions by origin; the
 hash-chain check; **Export AI cue sheet**, which writes the cue sheet of the
 open project to `~/.premiere-bridge/exports/` and opens that folder.
 
-**Checked by tests vs. live.** `npm test` covers the recorder logic with
-the ExtendScript call mocked (debounce, poll, back-off, off switch, no
-project, over-limit, unchanged timeline, status, log, stdio protocol), the
-CEP helpers (light, off switch, finding the bridge) and the manifest. Not
-covered without Premiere: that Premiere starts the invisible extension,
-that the three events fire and reach the page, the real read time, and the
-panel's Journal block in CEP.
+**Checked by tests vs. live.** `npm test` covers file mode (saves and
+auto-saves into the journal, only the path question sent, throttling and
+back-off, discovery from auto-saves, off switch, older auto-saves, a
+2,000-clip parse benchmark), presence and the `bridge_server_not_running`
+origin, the granularity line, live mode with the ExtendScript call mocked,
+the CEP helpers and the manifest. Not covered without Premiere: that
+Premiere starts the invisible extension, that `onActiveSequenceChanged`
+reaches the page, and the real auto-save timing.
 
-**Live test (Premiere 2026)**
+**Live test (Premiere 2026, file mode)**
 
-1. `node mcp-server/recorder.js config`, then quit and restart Premiere.
+1. `node mcp-server/recorder.js mode` says `file`. `rm ~/.premiere-bridge/recorder-off`
+   (or `node mcp-server/recorder.js on`), then quit and restart Premiere
+   (the CEP page and its node process load new code only on a restart).
    Do not open a Claude session.
 2. `tail -f ~/.premiere-bridge/recorder.log`: expect
-   `recorder start pid ... session ...` within seconds of Premiere starting.
-   A line `event bind: ...` means events are not bound (the poll still runs).
-3. Open a saved project. Within ~1 min the panel's Journal light is green,
-   "last recorded HH:MM" shows the current time;
-   `~/.premiere-bridge/recorder-status.json` has your project and a small
-   `lastReadMs`.
-4. Trim a clip on the timeline. About 5 s later a new file appears in
-   `~/.premiere-bridge/journal/<project>/snapshots/` and the panel shows
-   "Today: N decisions" one higher (within 20 s).
-   `node mcp-server/pk.js journal report --project <name>.prproj --md` lists the trim.
-5. Leave the project untouched for 3 min: no new snapshot files; the light
-   stays green.
-6. Untick **Record**: the light goes grey; trims make no new snapshots.
-   Tick it again: the next read records them.
-7. Click **Export AI cue sheet**: Finder opens `~/.premiere-bridge/exports/`
-   with `cuesheet-<project>-<date>.csv/.html`; its coverage section starts
-   at the `recorder_start` of step 3.
-8. Quit Premiere: the log ends with `recorder stop (stdin closed)` and no
+   `recorder start (file mode) pid ... session ...` within seconds.
+3. Open a saved project. `recorder-status.json`: `mode` `file`, your
+   project, `projectFrom` `extendscript`, `pathAsks` 1-2,
+   `lastPathAskMs` small, `extendScriptTimelineReads` 0.
+4. Work for 10 minutes on the big project as usual: scrub, trim, play.
+   **Expected: nothing to notice** - no beachball, no stutter, no lag after
+   an edit. (Compare with `mode live` if in doubt.)
+5. Trim a clip and press Cmd+S. Within ~10 s a new file appears in
+   `~/.premiere-bridge/journal/<project>/snapshots/`, `lastIngest.kind` is
+   `project`, `lastParseMs` is filled, the panel's "Today" count rises.
+6. Wait for an auto-save (Premiere's interval, default 15 min, or set it
+   to 1 min for the test): `lastIngest.kind` is `autosave`.
+7. With no Claude session and no `pk.js` running since the recorder
+   started, the decisions of step 5 show `not_via_bridge` /
+   `bridge_server_not_running` in
+   `node mcp-server/pk.js journal report --project <name>.prproj --md`.
+   With a bridge server running they stay as the action log says.
+8. **Export AI cue sheet**: the header has "Recording granularity: Recorded
+   at each project save / Premiere auto-save".
+9. Untick **Record**: no new snapshots on save. Tick it again.
+10. Quit Premiere: the log ends with `recorder stop (stdin closed)` and no
    `recorder.js run` process is left (`pgrep -fl recorder.js`).
 
 ---

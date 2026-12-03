@@ -334,10 +334,16 @@ The panel's bundle has a second, invisible extension that starts with
 Premiere. It records the journal while you edit, with no Claude session
 open and nothing to click; the panel only shows a light ("Recording - last
 recorded 14:32"), today's decisions by origin, the chain check, and an
-"Export AI cue sheet" button. It reads the timeline when Premiere reports a
-change (after 5 s of quiet) and every 60 s while a saved project is open,
-each read limited to 3 s of Premiere's time; an unchanged timeline writes
-nothing. It needs a node on the machine (the one the bridge runs with) and
+"Export AI cue sheet" button. By default it never reads the timeline
+through Premiere: it watches the saved project file (every Cmd+S) and
+Premiere's Auto-Save folder for it, and parses each new save in its own
+node process (a 2,000-clip project takes well under a second there, none
+of it in Premiere). The only question it asks Premiere is the open
+project's path, one property read, on start and when the active sequence
+changes. So decisions are recorded at each save / auto-save, and the cue
+sheet says so. The old live read of the timeline is an opt-in
+(`node mcp-server/recorder.js mode live`); it holds Premiere's UI for up to
+3 s per read on a big project. It needs a node on the machine and
 `~/.premiere-bridge/config.json`, which the bridge writes on start; without
 a Claude session run `node mcp-server/recorder.js config` once. Off: untick
 "Record" in the panel, or create `~/.premiere-bridge/recorder-off`. Errors

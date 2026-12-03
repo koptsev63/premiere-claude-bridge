@@ -274,7 +274,7 @@ brew install yt-dlp ffmpeg          # macOS
 | `pr_delete_sequence` / `pr_move_to_bin` / `pr_list_bin` / `pr_save_project` | Project housekeeping |
 | `pr_build_sequences` | Many sequences from one spec: import, create, motion, keyframes, markers, open |
 | `pr_share` / `pr_update_bridge` | Help train the assistant (off unless the editor opts in, since 0.9; see [DATA.md](DATA.md)); update in one sentence: "update the bridge" |
-| `pr_journal_snapshot` / `pr_journal_report` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report |
+| `pr_journal_snapshot` / `pr_journal_report` / `pr_journal_verify` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report; the hash-chain check (0.9) |
 
 → **Full tool reference + ExtendScript recipes:** [`docs/tools.md`](docs/tools.md)
 
@@ -306,6 +306,25 @@ edit leads the picture - was never recorded. Now it is, as structure only
 
 Checked on 100 real autosaves of four projects (3811 decisions) and live on
 an open project. Ask the editor first; the journal is their work.
+
+Since 0.9 the local journal is also a record that shows tampering:
+
+- Each decision's origin is worked out when it is recorded and kept in
+  `events.origin.jsonl` next to `events.jsonl`, by event id; that file is
+  never read for sharing. Labels: `via_bridge_ai`, `not_via_bridge`,
+  `unresolved` (with a reason). `not_via_bridge` only means no logged bridge
+  call touched the edit; it does not mean a person made it. Decisions from
+  before 0.9 are attributed when the report is read.
+- Coverage: `events.jsonl` gets `recorder_start` when a running bridge or
+  `journal watch` first looks at a project, and `coverage_gap {from, to}`
+  when no recorder looked for more than twice the expected interval. The
+  report has a coverage section: covered windows, gaps, and how many
+  decisions span a gap.
+- Hash chain: every line written since 0.9 in both files carries
+  `prev_hash` and `hash` (SHA-256 over the previous hash and the line's
+  canonical JSON). `pk.js journal verify [project]` / `pr_journal_verify`
+  says whether the chain holds, the first broken line, and how many lines
+  are pre-chain (written before 0.9). None of this is sent when sharing is on.
 
 ### New in 0.6: sequences without a single click
 

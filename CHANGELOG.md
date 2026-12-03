@@ -26,6 +26,36 @@ runs regardless of sharing.
   "on by default" notice; editors who heard the old notice hear the new one
   once). The panel hint and state lines say the same; `pr_share doctor` says
   whether sharing is off by default or by the editor's no.
+- Sharing drops `id`, `prev_hash` and `hash` from every row and never sends
+  `recorder_start` / `coverage_gap` lines; `events.origin.jsonl` is never
+  read.
+
+### Added
+- The local journal records the origin of each decision when it is recorded:
+  `events.origin.jsonl` (local only, never read for sharing) holds
+  `origin` (`via_bridge_ai` / `not_via_bridge` / `unresolved`),
+  `origin_reason` and `action_ids` by event id. Every new decision row in
+  `events.jsonl` gets a random `id`. `pr_journal_report` / `pk.js journal
+  report` use the recorded origin and work out the rest (decisions from
+  before 0.9) at report time, and say how many of each. `not_via_bridge`
+  still means only that no logged bridge call touched the edit, not that a
+  person made it.
+- Coverage markers in `events.jsonl`: `recorder_start` the first time a
+  running bridge server (its 10-minute autopilot round counts as a look at
+  every project whose saves it reads) or `pk.js journal watch` looks at a
+  project, and `coverage_gap {from, to}` when a look comes more than twice
+  the expected interval after the previous one. One-off snapshots and
+  imports are not recorders. The report gains a "coverage" section: covered
+  windows, gaps, and decisions whose window reaches outside covered time.
+- Hash chain: every line written to `events.jsonl` and
+  `events.origin.jsonl` carries `prev_hash` and `hash` = sha256(prev_hash +
+  canonical JSON of the line without those fields); `<file>.head` keeps the
+  last hash, so lines cut off the end show too. Lines from before 0.9 are a
+  pre-chain segment (the first chained line's `prev_hash` covers their text);
+  lines without a hash written later by an older bridge are counted.
+  `pk.js journal verify [project]` (all journals if none) and the MCP tool
+  `pr_journal_verify` report: chain ok, the first broken line and why,
+  pre-chain line count.
 
 ### Fixed
 - Test: the "sequence too big to read" origin test is deterministic (a

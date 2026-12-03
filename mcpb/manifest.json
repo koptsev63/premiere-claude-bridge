@@ -175,6 +175,10 @@
       "description": "The hand behind the edit, from the journal"
     },
     {
+      "name": "pr_journal_verify",
+      "description": "Check the journal's hash chain"
+    },
+    {
       "name": "pr_share",
       "description": "Help train the assistant: anonymized journal sharing, off unless the editor opts in"
     },

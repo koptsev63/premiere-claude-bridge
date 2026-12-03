@@ -36,6 +36,14 @@ The bridge does not read projects on a Resolve network database (PostgreSQL). To
 - Names of files, clips, sequences, projects, folders, text of markers and comments.
 - Your name, email, IP address. The server does not record IP.
 
+## What stays on your computer: the journal
+
+The journal lives in `~/.premiere-bridge/journal/<project>/` and is never sent as it is. Since 0.9 it keeps:
+
+- `events.jsonl`: the editing decisions, each with a random id. It also holds two kinds of lines about the bridge itself: `recorder_start` (a running bridge or `pk.js journal watch` began looking at this project) and `coverage_gap` with `from` and `to` (no recorder looked at the project for more than twice the expected interval, for example while Claude was closed). Edits made in a gap still show up, but only as one diff when the bridge looks again. These lines, the ids and the hashes below are never sent.
+- `events.origin.jsonl`: where each decision came from, worked out when it was recorded, by event id. This file is never read for sending. There are three labels: `via_bridge_ai` (the edit equals what a logged AI call made through the bridge did), `not_via_bridge` (tracking was on and no logged bridge call touched it) and `unresolved` (the bridge cannot tell, and says why). `not_via_bridge` does not mean a person made the edit: an AI tool used outside the bridge lands there too. There is no "human" label.
+- A hash chain: every line written since 0.9 in both files carries `prev_hash` and `hash` (SHA-256), so a line changed, removed or inserted afterwards shows up. Lines written before 0.9 have no hash and are counted as "pre-chain". To check: `node mcp-server/pk.js journal verify [project]` or tell Claude "verify the journal". This shows edits made without recomputing the hashes; it cannot stop someone who rewrites the whole file.
+
 ## How it is anonymized
 
 Every name is replaced by a code like `h3f9a1c0b2d4e`. The code is computed with a secret that lives only on your computer, so on the server it cannot be turned back into a name, even by guessing. Instead of you, the server holds a random install number. If you turn sending off, the number and the secret are erased, and new ones are created when you turn it on again.

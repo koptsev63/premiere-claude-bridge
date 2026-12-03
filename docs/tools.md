@@ -275,6 +275,16 @@ count). `shapes`: every sequence as it stands - V1 shots, shot-length
 percentiles in seconds and frames, histogram (<1s, 1-2s, 2-4s, 4-8s, >8s),
 cuts per minute, gaps on V1, J/L cuts (audio boundary 2 frames or more
 away from the nearest picture cut, J = leads, L = trails), tracks used.
+`origin` (0.9): counts per label, `attributed.atRecordTime` /
+`atReportTime`. `coverage` (0.9): `since`, `lastSeen`, `windows`, `gaps`,
+`decisionsOutsideCoverage`.
+
+### `pr_journal_verify`
+`{dir? | project?}` (0.9): checks the hash chain of `events.jsonl` and
+`events.origin.jsonl`. Per file: `ok`, `firstBroken {line, reason}`,
+`lines`, `chained`, `preChain` (lines from before 0.9),
+`unchainedAfterStart`, `head` (`ok` / `mismatch` / `missing`). Neither
+given: every journal under the journal root.
 
 ### `pk.js journal ...`
 ```bash
@@ -283,6 +293,7 @@ node mcp-server/pk.js journal watch --every 120 [--minutes 480]   # until Ctrl-C
 node mcp-server/pk.js journal import "~/Documents/Adobe/Premiere Pro/26.0/Adobe Premiere Pro Auto-Save"
 node mcp-server/pk.js journal diff [A.json B.json] --project "podcast.prproj"
 node mcp-server/pk.js journal ls --project "podcast.prproj"
+node mcp-server/pk.js journal verify ["podcast.prproj"]   # exit 1 if a chain is broken
 node mcp-server/pk.js journal report --project "podcast.prproj" --md
 ```
 `import` groups files by project (an Auto-Save folder holds every project

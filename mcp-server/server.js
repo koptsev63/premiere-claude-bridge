@@ -22,6 +22,9 @@ import * as share from "./lib/share.js";
 import * as upd from "./lib/update.js";
 import * as aiLog from "./lib/aiactions.js";
 import * as JR from "./lib/journal.js";
+import { writeBridgeConfig } from "./lib/recorder.js";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import http from "node:http";
 
 // 0.8.5: read from package.json; a hand-typed number stayed 0.8.3 in the 0.8.4 release
@@ -821,6 +824,10 @@ setInterval(() => autopilot().catch(() => {}), AUTOPILOT_MS).unref();
 const transport = new StdioServerTransport();
 await server.connect(transport);
 log(`MCP server ${VERSION} connected via stdio (pid ${process.pid})`);
+
+// 0.9: tell the headless recorder (cep-extension/recorder.html) where this bridge and its node are.
+try { writeBridgeConfig({ bridgePath: dirname(fileURLToPath(import.meta.url)), version: VERSION }); }
+catch (e) { log(`Could not write ~/.premiere-bridge/config.json: ${e.message}`); }
 
 // Take the port only if it is free. Never poll: a busy port belongs to
 // another session until this one gets a tool call (see lib/port.js).

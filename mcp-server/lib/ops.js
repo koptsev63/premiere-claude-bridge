@@ -271,17 +271,26 @@ export const SNAPSHOT_LIMIT_MS = 20_000;
 // never gives up on a script that is still running.
 export async function journalSnapshot(run, { dir, note, source = "live", limitMs = SNAPSHOT_LIMIT_MS, recorder } = {}) {
   const asked = new Date();
-  let res = await run(J.snapshotJsx({ limitMs }), { timeoutMs: Math.max(IMPORT_TIMEOUT_MS, limitMs + 30_000) });
+  const res = await run(J.snapshotJsx({ limitMs }), { timeoutMs: Math.max(IMPORT_TIMEOUT_MS, limitMs + 30_000) });
+  return recordLiveSnapshot(res, { dir, note, source, limitMs, recorder, asked });
+}
+
+// Sources that read the timeline as it is now (the bridge, the headless recorder).
+const LIVE_SOURCES = new Set(["live", "recorder"]);
+
+// The answer of a snapshotJsx read, into the journal. Shared by journalSnapshot
+// and the headless recorder (lib/recorder.js), which makes the read itself.
+export function recordLiveSnapshot(res, { dir, note, source = "live", limitMs = SNAPSHOT_LIMIT_MS, recorder, asked = new Date(), root } = {}) {
   if (typeof res === "string") { try { res = JSON.parse(res); } catch {} }
   if (res && res.error === "snapshot over the limit") throw snapshotOverLimit(limitMs, res.rows);
   const snap = must(res, "journal snapshot");
   snap.t = new Date().toISOString();
   snap.source = source;
   if (note) snap.note = note;
-  const d = dir || JR.journalDir(snap.project);
+  const d = dir || JR.journalDir(snap.project, root);
   const r = JR.record(d, snap, { source }, { recorder });
   // Nothing changed: the timeline equalled the last snapshot when this read was asked for (lib/origin.js markVerified).
-  if (!r.saved && source === "live") { try { const latest = JR.latestSnapshot(d); if (latest && latest.hash === r.hash) markVerified(d, latest.t, asked); } catch {} }
+  if (!r.saved && LIVE_SOURCES.has(source)) { try { const latest = JR.latestSnapshot(d); if (latest && latest.hash === r.hash) markVerified(d, latest.t, asked); } catch {} }
   return { dir: d, project: snap.project, sequences: snap.sequences.length, ...r, diff: r.diff ? summarizeDiff(JR.attributeDiff(d, r.diff, snap.project)) : null };
 }
 

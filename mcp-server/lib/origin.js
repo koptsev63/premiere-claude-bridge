@@ -9,8 +9,10 @@
 // at the keyboard.
 //
 // Local only. The action log lives in its own file, never in events.jsonl,
-// because share.js sends events.jsonl line by line. Origin is worked out when
-// a report is read and is never written back into the journal.
+// because share.js sends events.jsonl line by line. From 0.9 the origin of each
+// event is also worked out when it is recorded and kept in events.origin.jsonl
+// (keyed by the event id), which share.js never reads; a report uses that and
+// works out the rest (events from before 0.9) when it is read.
 
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -371,9 +373,18 @@ const pct = (n, of) => (of ? Math.round((n / of) * 1000) / 10 : 0);
 
 export const ORIGIN_NOTE = "not_via_bridge means no logged bridge call touched the edit. It does not prove a person made it: another AI tool used outside the bridge lands there too. via_bridge_ai says how an edit reached the timeline, not who decided to keep it.";
 
-export function originReport(dir, events, latest, { ownFolder = true } = {}) {
+// `persisted`: { <event id>: origin row } as kept at record time; those win.
+export function originReport(dir, events, latest, { ownFolder = true, persisted = null } = {}) {
   const { actions, unreadable, since, trackedHost, oldSessions, verified } = originContext(dir, { ownFolder });
-  const rows = attributeEvents(events, actions, { since, trackedHost, oldSessions, verified });
+  const kept = (e) => { const p = persisted && typeof e.id === "string" ? persisted[e.id] : null; return p && ORIGINS.includes(p.origin) ? p : null; };
+  const computed = attributeEvents(events.filter((e) => !kept(e)), actions, { since, trackedHost, oldSessions, verified });
+  let k = 0, atRecord = 0;
+  const rows = events.map((e) => {
+    const p = kept(e);
+    if (!p) return computed[k++];
+    atRecord++;
+    return { ...e, origin: p.origin, origin_reason: p.origin_reason ?? null, action_ids: Array.isArray(p.action_ids) ? p.action_ids : [] };
+  });
   const counts = Object.fromEntries(ORIGINS.map((o) => [o, 0]));
   const unresolvedReasons = {}, fate = { kept: 0, changed: 0, removed: 0, notApplicable: 0 };
   for (const r of rows) {
@@ -391,6 +402,7 @@ export function originReport(dir, events, latest, { ownFolder = true } = {}) {
   }
   return {
     trackingSince: since, trackedHost, decisions: rows.length, counts,
+    attributed: { atRecordTime: atRecord, atReportTime: rows.length - atRecord },
     shares: Object.fromEntries(ORIGINS.map((o) => [o, pct(counts[o], rows.length)])),
     unresolvedReasons, aiFate: fate,
     actions: {
@@ -426,6 +438,7 @@ export function originMarkdown(o) {
   L.push(`- unresolved: ${o.counts.unresolved} (${o.shares.unresolved}%)`);
   for (const [k, v] of Object.entries(o.unresolvedReasons).sort((a, b) => b[1] - a[1])) L.push(`  - ${REASON_WORDS[k] || k}: ${v}`);
   if (o.counts.via_bridge_ai) L.push(`- what became of AI edits: kept ${o.aiFate.kept}, changed later ${o.aiFate.changed}, removed ${o.aiFate.removed}${o.aiFate.notApplicable ? `, not applicable ${o.aiFate.notApplicable}` : ""}`);
+  if (o.attributed) L.push(`- origin as recorded with the event: ${o.attributed.atRecordTime}; worked out now (recorded before 0.9): ${o.attributed.atReportTime}`);
   if (o.actions.logged) L.push(`- AI calls logged: ${o.actions.logged} (changed the timeline ${o.actions.changedTimeline}, effect unknown ${o.actions.effectUnknown}${o.actions.partlyRead > 0 ? `, read only in part ${o.actions.partlyRead}` : ""}, motion or effects not visible in a diff ${o.actions.notVisibleInDiff})`);
   L.push("");
   L.push(`Note: ${o.note}`);

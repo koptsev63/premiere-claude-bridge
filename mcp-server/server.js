@@ -21,6 +21,7 @@ import * as ops from "./lib/ops.js";
 import * as share from "./lib/share.js";
 import * as upd from "./lib/update.js";
 import * as aiLog from "./lib/aiactions.js";
+import * as JR from "./lib/journal.js";
 import http from "node:http";
 
 // 0.8.5: read from package.json; a hand-typed number stayed 0.8.3 in the 0.8.4 release
@@ -660,6 +661,13 @@ tool(
   async (a) => { try { return ok(ops.journalReport(a)); } catch (e) { return err(e.data || { error: e.message }); } }
 );
 
+tool(
+  "pr_journal_verify",
+  "Check the journal's hash chain (0.9): every line of events.jsonl and events.origin.jsonl written from 0.9 on carries prev_hash and hash. Reports per file: ok, the first broken line (changed, removed or inserted), lines from before the chain (pre-chain), and whether the file still ends at its last written line. No dir or project: every journal. Local only, no Premiere needed.",
+  { dir: z.string().optional(), project: z.string().optional().describe("Project name as in Premiere, e.g. 'подкаст.prproj'") },
+  async (a) => { try { return ok(ops.journalVerify(a)); } catch (e) { return err(e.data || { error: e.message }); } }
+);
+
 // ---- sharing the journal, updates (0.8) -------------------------------------
 // Consent is asked once, in the editor's words: through Claude (pr_status
 // carries the question) or the checkbox in the panel. Default: off.
@@ -783,6 +791,8 @@ setInterval(autoUpdateRound, AUTO_UPDATE_MS).unref();
 // only if the editor said yes (share.tick decides). Never asks Premiere
 // anything except the project path, and only when no tool is running.
 const AUTOPILOT_MS = Number(process.env.PREMIERE_SHARE_EVERY_MS || 10 * 60 * 1000);
+// Coverage (0.9): this server is a recorder; each project it looks at gets recorder_start once.
+JR.setRecorder(JR.startRecorder({ kind: "server", everySec: Math.round(AUTOPILOT_MS / 1000) }));
 let autopilotBusy = false;
 async function autopilot() {
   if (autopilotBusy) return { busy: true };

@@ -45,7 +45,7 @@ import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { gzipSync } from "node:zlib";
 import * as JR from "./journal.js";
-import { snapshotFromProject, readProjectXml } from "./prproj.js";
+import { snapshotFromProject, readProjectXml, autosaveStamp } from "./prproj.js";
 import * as RS from "./drp.js";
 import { LOCAL_ONLY_KEYS } from "./origin.js";
 
@@ -209,7 +209,8 @@ export function isExcluded(project, home = HOME) {
 // Strings allowed through as they are: enum-like fields and timestamps.
 const KEEP_STRING = new Set(["type", "kind", "item", "source", "t", "from_t", "to_t", "unit"]);
 // LOCAL_ONLY_KEYS: where an edit came from stays on this machine (lib/origin.js).
-const DROP = new Set(["file", "path", "comment", "comments", "note", "projectPath", "mediaPath", "hash", ...LOCAL_ONLY_KEYS]);
+// id, prev_hash, hash: the 0.9 event id and hash chain are for local checks only.
+const DROP = new Set(["file", "path", "comment", "comments", "note", "projectPath", "mediaPath", "hash", "prev_hash", "id", ...LOCAL_ONLY_KEYS]);
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
 
 // The only file extensions that go out: a known media type, never the tail of a free-text name ("Mr.Smith").
@@ -265,7 +266,8 @@ export function collect(state, { root = JR.JOURNAL_ROOT } = {}) {
     const last = snaps[snaps.length - 1];
     if (excluded.has(key) || excluded.has(key.replace(RESOLVE_SUFFIX_RE, ""))) { marks[key] = { lines: rows.length, snapshot: last || done.snapshot }; continue; } // skipped for good
     const baseline = (r) => (typeof r.from_t === "string" ? r.from_t : typeof r.from === "string" && ISO.test(r.from) ? r.from : null);
-    for (const r of rows.slice(done.lines)) if (after(r.t) && (!baseline(r) || after(baseline(r)))) items.push({ item: "decision", project: p, ...anonymize(r, salt) });
+    // recorder_start / coverage_gap lines are about this machine's recorder, not the edit: they stay home
+    for (const r of rows.slice(done.lines)) if (!JR.isMarker(r) && after(r.t) && (!baseline(r) || after(baseline(r)))) items.push({ item: "decision", project: p, ...anonymize(r, salt) });
     let snapshot = done.snapshot;
     if (last && last !== snapshot) {
       try {
@@ -519,6 +521,7 @@ export async function importNewAutosaves({ home = HOME, root = JR.JOURNAL_ROOT, 
     files++;
     updateState((x) => { x.autosaveSeen = { ...(x.autosaveSeen || {}), [key]: Math.max(x.autosaveSeen?.[key] || 0, m) }; }, home);
   }
+  heartbeat(src, root, loadState(home));
   updateState((x) => {
     // Resolve keeps a few rolling backups and deletes the old ones: forget what is gone
     for (const k of Object.keys(x.autosaveSeen || {})) if (RS.isResolveFile(k) && !existsSync(k)) delete x.autosaveSeen[k];
@@ -527,6 +530,26 @@ export async function importNewAutosaves({ home = HOME, root = JR.JOURNAL_ROOT, 
     else if (files) delete x.lastImportError; // a clean round: the old reason no longer holds
   }, home);
   return { files, events, left, failed };
+}
+
+// Coverage (0.9): a round of a running bridge looked at every project whose
+// files it reads, changed or not. Only journals that already exist, and never
+// a Resolve project kept out. Outside a running server (no recorder) nothing.
+function heartbeat(src, root, st) {
+  const rec = JR.activeRecorder();
+  if (!rec) return;
+  const dirs = new Set();
+  for (const f of src.projectFiles) dirs.add(JR.journalDir(basename(f), root));
+  for (const folder of src.folders) {
+    let names = [];
+    try { names = readdirSync(folder); } catch { continue; }
+    for (const n of names) { const a = autosaveStamp(n); if (a) dirs.add(JR.journalDir(a.project + ".prproj", root)); }
+  }
+  if (src.resolve.canReadDb) for (const f of src.resolve.projects) {
+    const name = RS.projectNameFromPath(f);
+    if (!(st.excluded || []).includes(projectKey(name))) dirs.add(join(root, resolveJournalKey(name)));
+  }
+  for (const d of dirs) if (existsSync(d)) { try { JR.observe(d, rec); } catch {} }
 }
 
 // Every Claude session starts its own bridge, so several autopilots can run on

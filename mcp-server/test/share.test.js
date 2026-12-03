@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
 import * as S from "../lib/share.js";
+import * as JR from "../lib/journal.js";
 
 // Never the real Premiere preferences: every test points at a temporary folder.
 const NO_PREFS = mkdtempSync(join(tmpdir(), "no-prefs-"));
@@ -470,4 +471,28 @@ test("two bridges on one machine: one round at a time, a dead bridge's lock expi
 test("the bridge reports the version from package.json", () => {
   const src = readFileSync(new URL("../server.js", import.meta.url), "utf8");
   assert.ok(!/const VERSION = "\d/.test(src), "no hand-typed version in server.js");
+});
+
+test("coverage: a round of a running bridge counts as a look at a project whose autosaves it reads, even with nothing new", async () => {
+  const home = mkdtempSync(join(tmpdir(), "share-home-"));
+  const root = mkdtempSync(join(tmpdir(), "share-journal-"));
+  const proj = mkdtempSync(join(tmpdir(), "proj-cov-"));
+  const auto = join(proj, S.AUTOSAVE_DIR);
+  mkdirSync(auto);
+  S.rememberProject(join(proj, "Cov Film.prproj"), home);
+  const f = join(auto, "Cov Film--996b7c3f-0732-83e7-1285-3939994eac3e-2099-01-01_10-00-00.prproj");
+  writeFileSync(f, projectXml(3)); const at = new Date(Date.now() + 60000); utimesSync(f, at, at);
+  const rec = JR.startRecorder({ kind: "server", everySec: 600 });
+  JR.setRecorder(rec);
+  try {
+    await S.importNewAutosaves({ home, root });
+    const jd = join(root, readdirSync(root)[0]);
+    const seen1 = JSON.parse(readFileSync(join(jd, JR.COVERAGE_FILE), "utf8")).t;
+    await new Promise((r) => setTimeout(r, 5));
+    const again = await S.importNewAutosaves({ home, root });
+    assert.equal(again.files, 0, "nothing new to read");
+    const seen2 = JSON.parse(readFileSync(join(jd, JR.COVERAGE_FILE), "utf8")).t;
+    assert.ok(seen2 > seen1, "the look was still noted");
+    assert.deepEqual(JR.readEvents(jd).map((e) => e.type), ["recorder_start"]);
+  } finally { JR.setRecorder(null); }
 });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
@@ -140,7 +140,7 @@ test("a no during a send wins: nothing recorded as sent, the receiver is told to
   assert.ok(log.some((x) => x.opts.method === "DELETE" && x.url.endsWith(id)));
 });
 
-test("autosaves are read a few per round, and stop on a no", async () => {
+test("autosaves are read a few per round, and keep being read into the journal after a no", async () => {
   const { home, root } = fixture();
   await S.setConsent(true, { home });
   const proj = mkdtempSync(join(tmpdir(), "proj-"));
@@ -155,7 +155,12 @@ test("autosaves are read a few per round, and stop on a no", async () => {
   assert.equal(r2.files, 3);
   await S.setConsent(false, { home, fetchImpl: async () => ({ ok: true, json: async () => ({}) }) });
   const r3 = await S.importNewAutosaves({ home, root });
-  assert.equal(r3.files, 0);
+  assert.equal(r3.files, 0, "nothing new");
+  const late = join(auto, "film--x-2026-11-02_11-00-00.prproj");
+  writeFileSync(late, "not a project");
+  utimesSync(late, new Date(Date.now() + 60000), new Date(Date.now() + 60000));
+  const r4 = await S.importNewAutosaves({ home, root });
+  assert.equal(r4.files, 1, "the local journal does not depend on sharing");
 });
 
 // ---- 0.8.2 -----------------------------------------------------------------
@@ -207,40 +212,81 @@ test("a project kept out never goes, not even its work from while it was out", a
   assert.throws(() => S.setExcluded("", true, home), /какой проект/);
 });
 
-// ---- 0.8.3: on by default ---------------------------------------------------
+// ---- 0.9: opt-in; the local journal runs regardless --------------------------
 
-test("never chose = on by default from the first run: old work stays home, new work goes", async () => {
-  const { home, root } = fixture(); // journal dated before the first run
-  const log = [];
-  const st0 = S.consentStatus(home);
-  assert.equal(st0.on, true);
-  assert.equal(st0.byDefault, true);
-  assert.equal(S.preview({ home, root }).wouldSend, 0, "preview is honest: the old journal would not go");
-  const r = await S.upload({ home, root, fetchImpl: fakeFetch(log) });
-  assert.equal(r.sent, 0);
-  assert.equal(log.length, 0);
-  const st = S.loadState(home);
-  assert.ok(st.installId && st.salt && st.sharingSince);
-  assert.equal(st.consent ?? null, null, "still not an explicit choice");
-  assert.equal(st.consentVia, "default");
-  const d = join(root, "Client_Film");
-  writeFileSync(join(d, "events.jsonl"), readFileSync(join(d, "events.jsonl"), "utf8") + JSON.stringify({ t: new Date(Date.now() + 1000).toISOString(), sequence: "s", type: "move", kind: "video", frames: 2 }) + "\n");
-  const r2 = await S.upload({ home, root, fetchImpl: fakeFetch(log) });
-  assert.equal(r2.sent, 1);
-});
-
-test("unticking a default-on bridge deletes what was sent and stays off", async () => {
+test("never chose = off: nothing leaves, no id is made, the notice says so", async () => {
   const { home, root } = fixture();
   const log = [];
-  S.ensureStarted(home);
+  const st0 = S.consentStatus(home);
+  assert.equal(st0.on, false);
+  assert.equal(st0.byDefault, true);
+  const r = await S.upload({ home, root, fetchImpl: fakeFetch(log) });
+  assert.equal(r.sent, 0);
+  const t = await S.tick({ home, root, fetchImpl: fakeFetch(log) });
+  assert.equal(t.skipped, true);
+  assert.equal(log.length, 0, "not a single request");
+  const st = S.loadState(home);
+  assert.ok(!st.installId && !st.salt && !st.sharingSince);
+  assert.match(S.NOTICE_TEXT.ru, /Ничего никуда не отправляется/);
+  assert.doesNotMatch(S.CONSENT_TEXT.ru, /по умолчанию/);
+});
+
+test("a 0.8.3 default-on state with no explicit choice is off after the update; opting in starts from now", async () => {
+  const { home, root } = fixture();
+  S.saveState({ consent: null, consentVia: "default", installId: "old-id", salt: "old-salt", sharingSince: "2026-11-01T00:00:00.000Z", sent: {}, autosaveSeen: {}, projectDirs: [] }, home);
+  assert.equal(S.consentStatus(home).on, false);
+  const log = [];
+  assert.equal((await S.tick({ home, root, fetchImpl: fakeFetch(log) })).skipped, true);
+  assert.equal(log.length, 0);
+  await S.setConsent(true, { home, fetchImpl: fakeFetch(log) });
+  assert.ok(Date.parse(S.loadState(home).sharingSince) > Date.now() - 60000, "work done while off never goes");
+  assert.equal((await S.upload({ home, root, fetchImpl: fakeFetch(log) })).sent, 0);
+});
+
+test("unticking after a yes deletes what was sent and stays off", async () => {
+  const { home, root } = fixture();
+  const log = [];
+  await S.setConsent(true, { home, fetchImpl: fakeFetch(log) });
   const id = S.loadState(home).installId;
   const r = await S.setConsent(false, { home, fetchImpl: fakeFetch(log) });
   assert.equal(log[log.length - 1].opts.method, "DELETE");
   assert.ok(log[log.length - 1].url.endsWith(id));
   assert.equal(r.status.on, false);
   S.ensureStarted(home);
-  assert.equal(S.loadState(home).installId, null, "a no is never undone by the default");
+  assert.equal(S.loadState(home).installId, null, "a no is never undone");
+  const n = log.length;
   assert.equal((await S.tick({ home, root, fetchImpl: fakeFetch(log) })).skipped, true);
+  assert.equal(log.length, n);
+});
+
+test("sharing off: the autopilot round still fills the journal from an autosave, and sends nothing", async () => {
+  const home = mkdtempSync(join(tmpdir(), "share-home-"));
+  const root = mkdtempSync(join(tmpdir(), "share-journal-"));
+  const proj = mkdtempSync(join(tmpdir(), "proj-off-"));
+  const auto = join(proj, S.AUTOSAVE_DIR);
+  mkdirSync(auto);
+  S.rememberProject(join(proj, "Off Film.prproj"), home);
+  const calls = [];
+  const noNetwork = async (url, opts) => { calls.push({ url, opts }); throw new Error("no request may be made while sharing is off"); };
+  const save = (name, cut, at) => { const f = join(auto, name); writeFileSync(f, projectXml(cut)); utimesSync(f, at, at); };
+  save("Off Film--996b7c3f-0732-83e7-1285-3939994eac3e-2099-01-01_10-00-00.prproj", 3, new Date(Date.now() + 60000));
+  const r1 = await S.tick({ home, root, fetchImpl: noNetwork });
+  assert.equal(r1.skipped, true);
+  assert.equal(r1.sent, 0);
+  assert.equal(r1.imported.files, 1);
+  const dirs = readdirSync(root);
+  assert.equal(dirs.length, 1, "a journal folder for the project");
+  const jd = join(root, dirs[0]);
+  assert.equal(readdirSync(join(jd, "snapshots")).length, 1, "first snapshot");
+  save("Off Film--996b7c3f-0732-83e7-1285-3939994eac3e-2099-01-01_10-05-00.prproj", 4, new Date(Date.now() + 120000)); // the editor trims, Premiere autosaves
+  const r2 = await S.tick({ home, root, fetchImpl: noNetwork });
+  assert.equal(r2.imported.files, 1);
+  assert.ok(r2.imported.events >= 1, "the trim became a decision in the local journal");
+  assert.equal(readdirSync(join(jd, "snapshots")).length, 2);
+  assert.ok(readFileSync(join(jd, "events.jsonl"), "utf8").trim().length > 0);
+  assert.equal(calls.length, 0, "no network send attempted");
+  assert.equal(S.consentStatus(home).on, false);
+  assert.ok(!S.loadState(home).installId, "no anonymous id made while off");
 });
 
 test("a no given in 0.8.1/0.8.2 stays a no after the update; a yes stays a yes", async () => {
@@ -256,11 +302,14 @@ test("a no given in 0.8.1/0.8.2 stays a no after the update; a yes stays a yes",
   assert.equal(S.consentStatus(yesHome).byDefault, false);
 });
 
-test("the notice is remembered once given", () => {
+test("the notice is remembered once given; the old on-by-default notice does not count", () => {
   const home = mkdtempSync(join(tmpdir(), "share-notice-"));
   assert.equal(S.consentStatus(home).noticeGiven, null);
+  S.saveState({ consent: null, noticeGiven: "2026-11-02T12:00:00.000Z" }, home); // told "on by default" in 0.8.3
+  assert.equal(S.consentStatus(home).noticeOff, null, "the editor still has to hear that nothing leaves");
   S.markNoticeGiven(home);
   assert.ok(S.consentStatus(home).noticeGiven);
+  assert.ok(S.consentStatus(home).noticeOff);
 });
 
 // ---- 0.8.5: the editor cuts with Claude closed -----------------------------
@@ -364,7 +413,11 @@ test("a project that does not read leaves a reason, and doctor says it in words"
   const r2 = await S.importNewAutosaves({ home, root });
   assert.equal(r2.failed, 0);
   process.env.PREMIERE_PREFS_DIR = NO_PREFS;
-  const empty = S.doctor({ home: mkdtempSync(join(tmpdir(), "share-home-")), root: mkdtempSync(join(tmpdir(), "share-journal-")) });
+  const emptyHome = mkdtempSync(join(tmpdir(), "share-home-"));
+  const off = S.doctor({ home: emptyHome, root: mkdtempSync(join(tmpdir(), "share-journal-")) });
+  assert.ok(off.verdict.some((v) => /не включал/.test(v)), "never chose: doctor says sharing is off");
+  await S.setConsent(true, { home: emptyHome });
+  const empty = S.doctor({ home: emptyHome, root: mkdtempSync(join(tmpdir(), "share-journal-")) });
   assert.ok(empty.verdict.some((v) => /настройки Premiere/.test(v)));
 });
 

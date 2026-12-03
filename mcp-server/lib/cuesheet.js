@@ -118,7 +118,7 @@ export function buildCueSheet(dir, { seq = null, from = null, to = null, fullPat
   const kept = (e) => { const p = typeof e.id === "string" ? persisted[e.id] : null; return p && ORIGINS.includes(p.origin) ? p : null; };
   let computed = [];
   try {
-    computed = ctx ? attributeEvents(decisions.filter((e) => !kept(e)), ctx.actions, { since: ctx.since, trackedHost: ctx.trackedHost, oldSessions: ctx.oldSessions, verified: ctx.verified }) : [];
+    computed = ctx ? attributeEvents(decisions.filter((e) => !kept(e)), ctx.actions, { since: ctx.since, trackedHost: ctx.trackedHost, oldSessions: ctx.oldSessions, verified: ctx.verified, presence: ctx.presence }) : [];
   } catch { computed = []; }
   let k = 0;
   const attributed = decisions.map((e) => {
@@ -198,6 +198,7 @@ export function buildCueSheet(dir, { seq = null, from = null, to = null, fullPat
         gaps: cov.gaps.filter((g) => overlapsPeriod(g.from, g.to, pf, pt)),
         notCoveredBefore: cov.notCoveredBefore,
         noRecorder: !cov.since,
+        granularity: JR.granularity(cov),
         decisionsOutsideCoverage: outside,
       },
       chain: { ok: v.ok, events: chainSummary(v.events, join(dir, JR.EVENTS_FILE)), origin: chainSummary(v.origin, join(dir, JR.ORIGIN_FILE)) },
@@ -282,6 +283,7 @@ export function toHtml(sheet) {
   row("Period", `${esc(h.period.from || "-")} to ${esc(h.period.to || "-")}`);
   row("Recorder coverage", c.noRecorder ? "No recorder wrote coverage to this journal: when it was watched is not known."
     : c.windows.length ? "<ul>" + c.windows.map((w) => `<li>${esc(w.from)} to ${esc(w.to)}</li>`).join("") + "</ul>" : "none in this period");
+  if (c.granularity) row("Recording granularity", esc(c.granularity.charAt(0).toUpperCase() + c.granularity.slice(1)));
   row("Gaps (not observed)", (c.notCoveredBefore ? `<ul><li>${esc(c.notCoveredBefore.from)} to ${esc(c.notCoveredBefore.to)} (before the first recorder)</li></ul>` : "")
     + (c.gaps.length ? "<ul>" + c.gaps.map((g) => `<li>${esc(g.from)} to ${esc(g.to)} (${esc(g.seconds ?? "?")} s without a look)</li>`).join("") + "</ul>" : (c.notCoveredBefore ? "" : "none recorded")), c.gaps.length ? "bad" : "");
   row("Decisions spanning a gap", `${esc(c.decisionsOutsideCoverage)} of ${esc(h.counts.decisions)} (made at some time in a window that was not fully observed)`);
@@ -331,7 +333,7 @@ export function writeCueSheet(dir, { out = EXPORT_ROOT, now = new Date(), ...opt
   return {
     csv, html, kind: "record", note: STATEMENT,
     project: hd.project, sequences: hd.sequences, period: hd.period, decisions: hd.counts.decisions, byOrigin: hd.counts.byOrigin,
-    gaps: hd.coverage.gaps.length, noRecorder: hd.coverage.noRecorder,
+    gaps: hd.coverage.gaps.length, noRecorder: hd.coverage.noRecorder, granularity: hd.coverage.granularity,
     chain: { ok: hd.chain.ok, events: hd.chain.events.status, origin: hd.chain.origin.status, preChain: hd.chain.events.preChain, head: hd.chain.events.head },
   };
 }

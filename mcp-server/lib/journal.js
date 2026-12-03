@@ -256,8 +256,8 @@ const isOwnFolder = (dir, project) => !!project && basename(dir) === slug(projec
 
 export function attributeDiff(dir, diff, project) {
   try {
-    const { actions, since, trackedHost, oldSessions, verified } = originContext(dir, { ownFolder: isOwnFolder(dir, project ?? latestSnapshot(dir)?.project) });
-    const opts = { since, trackedHost, oldSessions, verified };
+    const { actions, since, trackedHost, oldSessions, verified, presence } = originContext(dir, { ownFolder: isOwnFolder(dir, project ?? latestSnapshot(dir)?.project) });
+    const opts = { since, trackedHost, oldSessions, verified, presence };
     return { ...diff, sequences: diff.sequences.map((s) => ({ ...s, events: s.events.map((e) => {
       const [a] = attributeEvents([{ t: diff.to, sequence: s.sequence, sequenceID: s.sequenceID, ...e, from_t: diff.from }], actions, opts);
       return { ...e, origin: a.origin, origin_reason: a.origin_reason, action_ids: a.action_ids };
@@ -272,12 +272,18 @@ function safeOrigin(dir, events, latest) {
   catch { return null; }
 }
 
+// The origin of journal rows as known now, written nowhere (status counts).
+export function attributeRows(dir, rows) {
+  const { actions, since, trackedHost, oldSessions, verified, presence } = originContext(dir, { ownFolder: isOwnFolder(dir, latestSnapshot(dir)?.project) });
+  return attributeEvents(rows, actions, { since, trackedHost, oldSessions, verified, presence });
+}
+
 // Work out and keep the origin of new events, in the sidecar, as known now.
 function persistOrigin(dir, rows, project) {
   try {
-    const { actions, since, trackedHost, oldSessions, verified } = originContext(dir, { ownFolder: isOwnFolder(dir, project) });
+    const { actions, since, trackedHost, oldSessions, verified, presence } = originContext(dir, { ownFolder: isOwnFolder(dir, project) });
     const at = new Date().toISOString();
-    const out = attributeEvents(rows, actions, { since, trackedHost, oldSessions, verified })
+    const out = attributeEvents(rows, actions, { since, trackedHost, oldSessions, verified, presence })
       .map((a) => ({ event_id: a.id, t: a.t, origin: a.origin, origin_reason: a.origin_reason, action_ids: a.action_ids, attributed_at: at }));
     appendChained(join(dir, ORIGIN_FILE), out);
     return out;
@@ -294,8 +300,10 @@ function persistOrigin(dir, rows, project) {
 export const GAP_FACTOR = 2;
 let currentRecorder = null;
 
-export function startRecorder({ kind, everySec = null, now = new Date() } = {}) {
-  return { session: randomUUID(), kind: kind || "unknown", every_s: everySec, started: new Date(now).toISOString() };
+// `mode`: how this recorder sees the edit - "file" (project saves and Premiere's
+// auto-saves) or "live" (reads of the open timeline). Kept in recorder_start.
+export function startRecorder({ kind, everySec = null, now = new Date(), mode = null } = {}) {
+  return { session: randomUUID(), kind: kind || "unknown", every_s: everySec, started: new Date(now).toISOString(), ...(mode ? { mode } : {}) };
 }
 export function setRecorder(rec) { currentRecorder = rec || null; return currentRecorder; }
 export const activeRecorder = () => currentRecorder;
@@ -314,7 +322,7 @@ export function observe(dir, rec, now = new Date()) {
   const known = Array.isArray(st?.sessions) ? st.sessions : [];
   const expected = Math.max(Number(rec.every_s) || 0, Number(st?.every_s) || 0);
   const rows = [];
-  if (!known.includes(rec.session)) rows.push({ type: "recorder_start", kind: "coverage", t: rec.started, recorder: rec.kind, session: rec.session, every_s: rec.every_s });
+  if (!known.includes(rec.session)) rows.push({ type: "recorder_start", kind: "coverage", t: rec.started, recorder: rec.kind, session: rec.session, every_s: rec.every_s, ...(rec.mode ? { mode: rec.mode } : {}) });
   if (lastT && expected && nowMs - Date.parse(lastT) > GAP_FACTOR * expected * 1000) {
     rows.push({ type: "coverage_gap", kind: "coverage", t: nowIso, from: lastT, to: nowIso, seconds: Math.round((nowMs - Date.parse(lastT)) / 1000), expected_every_s: expected });
   }
@@ -348,16 +356,37 @@ export function coverage(dir, events = readEvents(dir), firstSnapshotT = null) {
     return gaps.some((g) => from < g.to && e.t > g.from);
   }).length;
   return {
-    since, lastSeen, recorders: starts.map((s) => ({ t: s.t, recorder: s.recorder, every_s: s.every_s ?? null })),
+    since, lastSeen, recorders: starts.map((s) => ({ t: s.t, recorder: s.recorder, every_s: s.every_s ?? null, mode: recorderMode(s) })),
     windows, gaps, notCoveredBefore: since && firstSnapshotT && firstSnapshotT < since ? { from: firstSnapshotT, to: since } : null,
     decisionsOutsideCoverage: outside, decisions: decisions.length,
   };
+}
+
+// How a recorder saw the edit. The server's autopilot and the file-mode recorder
+// read saved files; `journal watch` and the live-mode recorder read the timeline.
+export function recorderMode(start) {
+  if (start.mode === "file" || start.mode === "live") return start.mode;
+  if (start.recorder === "server") return "file";
+  if (start.recorder === "watch" || start.recorder === "cep-recorder") return "live";
+  return null;
+}
+
+// The granularity statement for a cue sheet or report: what one recorded change stands for.
+export const GRANULARITY = {
+  file: "recorded at each project save / Premiere auto-save: edits made between two saves show up as one change at the later save",
+  live: "recorded at each look at the open timeline (about once a minute, and after Premiere reports a change)",
+};
+export function granularity(c) {
+  const modes = [...new Set((c.recorders || []).map((r) => r.mode).filter(Boolean))].sort();
+  return modes.map((m) => GRANULARITY[m]).join("; ") || null;
 }
 
 export function coverageMarkdown(c) {
   const L = ["## Coverage"];
   if (!c.since) { L.push("No recorder has written to this journal yet (recorders write coverage from 0.9 on): nothing is known about when it was watched."); return L.join("\n"); }
   L.push(`Recorders looked at this project from ${c.since}${c.lastSeen ? ` to ${c.lastSeen}` : ""}. A gap is a time when no recorder looked; edits made then show up later as one diff.`);
+  const g = granularity(c);
+  if (g) L.push(`Granularity: ${g}.`);
   if (c.notCoveredBefore) L.push(`- not covered: ${c.notCoveredBefore.from} to ${c.notCoveredBefore.to} (before the first recorder)`);
   for (const w of c.windows) L.push(`- covered: ${w.from} to ${w.to}`);
   for (const g of c.gaps) L.push(`- gap: ${g.from} to ${g.to} (${g.seconds ?? "?"} s, expected a look every ${g.expected_every_s ?? "?"} s)`);

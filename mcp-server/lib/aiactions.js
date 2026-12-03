@@ -47,7 +47,7 @@ export const NOT_TIMELINE_TOOLS = new Set([
   "pr_status", "pr_get_project_info", "pr_get_active_sequence", "pr_list_timeline", "pr_get_selected", "pr_get_playhead",
   "pr_set_playhead", "pr_export_ame", "pr_list_video_effects", "pr_ping", "pr_dialog_check", "pr_probe_media", "pr_import_media",
   "pr_list_markers", "pr_open_sequences", "pr_activate_sequence", "pr_get_timeline", "pr_get_inout", "pr_move_to_bin", "pr_list_bin",
-  "pr_save_project", "pr_journal_snapshot", "pr_journal_report", "pr_journal_verify", "pr_share", "pr_update_bridge",
+  "pr_save_project", "pr_journal_snapshot", "pr_journal_report", "pr_journal_verify", "pr_journal_cuesheet", "pr_share", "pr_update_bridge",
 ]);
 
 const STATE_TIMEOUT_MS = 20_000;

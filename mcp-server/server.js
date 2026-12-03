@@ -668,6 +668,15 @@ tool(
   async (a) => { try { return ok(ops.journalVerify(a)); } catch (e) { return err(e.data || { error: e.message }); } }
 );
 
+tool(
+  "pr_journal_cuesheet",
+  "AI cue sheet (0.9): write a CSV and a printable A4 HTML listing the journal's timeline decisions like a music cue sheet: sequence, record timecode in/out, track, source clip, decision type, origin (\"AI proposed via bridge (logged)\", \"No bridge AI call recorded\", \"Unresolved\"), AI client/model/version and action id for logged AI calls, fate, event time and hash; header with recorder coverage and gaps, hash-chain result and head hash, counts. A RECORD of what the bridge observed on this computer for the producer to attach to an AI-use declaration; it is not a certificate or proof of authorship, and edits made outside the bridge or while no recorder ran are not in it. Say so when you hand it over. Files: <out>/cuesheet-<project>-<date>.csv/.html (default ~/.premiere-bridge/exports/). Local only, no Premiere needed.",
+  { dir: z.string().optional(), project: z.string().optional().describe("Project name as in Premiere, e.g. 'подкаст.prproj'"),
+    seq: z.string().optional().describe("Only this sequence (name or id)"), from: z.string().optional().describe("ISO time, events from"), to: z.string().optional().describe("ISO time, events up to"),
+    out: z.string().optional().describe("Output folder (default ~/.premiere-bridge/exports)"), fullPaths: z.boolean().optional().describe("Full media paths instead of file names") },
+  async (a) => { try { return ok(ops.journalCueSheet(a)); } catch (e) { return err(e.data || { error: e.message }); } }
+);
+
 // ---- sharing the journal, updates (0.8) -------------------------------------
 // Consent is asked once, in the editor's words: through Claude (pr_status
 // carries the question) or the checkbox in the panel. Default: off.

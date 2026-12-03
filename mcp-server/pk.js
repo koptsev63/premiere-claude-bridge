@@ -46,6 +46,8 @@
  *   journal import <folder|file.prproj ...>     read Premiere Auto-Save files into the journal
  *   journal diff | ls | report [--md]           decisions between snapshots; the hand report
  *   journal verify [project] [--dir D]          check the journal's hash chain (all journals if none given)
+ *   journal cuesheet [project] [--seq name] [--from ISO] [--to ISO] [--out dir] [--full-paths]
+ *                                               AI cue sheet: CSV + printable HTML record of edit decisions and their origin
  *   share status | on | off | preview | send | doctor   help train the assistant (off unless the editor opts in; the local journal runs either way); doctor = why nothing went
  *   share exclude|include [project]             keep a project out of sharing (NDA); default: the open one
  *   update [--check]                             pull the latest bridge (what «обнови мост» does)
@@ -289,7 +291,11 @@ export async function typed(cmd, argv) {
       if (sub === "ls") return ops.journalList(where);
       if (sub === "report") { const r = ops.journalReport({ ...where, markdown: !!opts.md }); if (opts.md) { console.log(r.markdown); return { dir: r.dir, printed: true }; } return r; }
       if (sub === "verify") return ops.journalVerify({ dir: opts.dir, project: opts.project || rest[0] });
-      throw new Error("journal: snapshot | watch | import | diff | ls | report | verify");
+      if (sub === "cuesheet") {
+        const fp = opts.fullPaths; // a flag: a word after it is the project, not its value
+        return ops.journalCueSheet({ dir: opts.dir, project: opts.project || rest[0] || (typeof fp === "string" ? fp : undefined), seq: opts.seq, from: opts.from, to: opts.to, out: opts.out ? path.resolve(opts.out) : undefined, fullPaths: !!fp });
+      }
+      throw new Error("journal: snapshot | watch | import | diff | ls | report | verify | cuesheet");
     }
     case "share": {
       const sub = argv[0] || "status";

@@ -9,6 +9,7 @@ import { isAbsolute, basename, resolve } from "node:path";
 import * as J from "./seq.js";
 import { gate, runFix, shellLine, MIN_FREE_BYTES } from "./mediagate.js";
 import { diagnose, rememberBaseline } from "./dialog.js";
+import { writeCueSheet } from "./cuesheet.js";
 
 export class BridgeError extends Error {
   constructor(data) {
@@ -351,6 +352,16 @@ export function journalVerify({ dir, project, root = JR.JOURNAL_ROOT } = {}) {
   try { names = readdirSync(root).filter((n) => { try { return statSync(pjoin(root, n)).isDirectory(); } catch { return false; } }); } catch {}
   const journals = names.sort().map((n) => JR.verify(pjoin(root, n)));
   return { root, ok: journals.every((j) => j.ok), journals };
+}
+
+// The AI cue sheet (lib/cuesheet.js): CSV and printable HTML of the journal's
+// decisions with their origin. A record of what was observed, not a proof.
+export function journalCueSheet({ dir, project, seq, from, to, out, fullPaths, root = JR.JOURNAL_ROOT, now } = {}) {
+  const d = dir || (project ? JR.journalDir(project, root) : null);
+  if (!d) throw new BridgeError("journal cuesheet: dir or project is required");
+  for (const [k, v] of [["from", from], ["to", to]]) if (v && Number.isNaN(Date.parse(v))) throw new BridgeError(`journal cuesheet: --${k} is not a date: ${v}`);
+  if (!existsSync(d)) throw new BridgeError(`journal cuesheet: no journal at ${d}`);
+  return writeCueSheet(d, { seq: seq || null, from: from || null, to: to || null, fullPaths: !!fullPaths, ...(out ? { out } : {}), ...(now ? { now } : {}) });
 }
 
 // Poll: a snapshot every `everySec` while Premiere answers, plus one on

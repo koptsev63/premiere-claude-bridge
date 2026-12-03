@@ -42,7 +42,7 @@ You need Premiere Pro 2024 or newer, or DaVinci Resolve Studio, and a Claude or 
 
 **If a video arrives with no picture.** Clips from YouTube are often in a format that Premiere opens without an image. Just ask Claude to import the file: the bridge checks it beforehand and makes a working copy if needed.
 
-**Help train the assistant.** The panel has a checkbox "Help train the assistant", on by default since version 0.8.3. The bridge sends an anonymized outline of the edit: where the cuts are, how many takes were shot, shot lengths. No video, no audio, no names. Only work done after the bridge update is sent. If you do not want this, uncheck the box or tell Claude "do not send the journal". A project under NDA can be excluded: the checkbox "Do not send this project" or the phrase "do not send this project" to Claude. If you turn off the main checkbox, everything already sent is deleted. Details and the privacy policy: [DATA.md](DATA.md).
+**Help train the assistant.** The panel has a checkbox "Help train the assistant". Since 0.9 it is off unless you tick it: until then nothing leaves your computer, and the editing journal is still kept locally. If you tick it (or tell Claude "send the journal"), the bridge sends an anonymized outline of the edit: where the cuts are, how many takes were shot, shot lengths. No video, no audio, no names. Only work done after you turned it on is sent. To stop, uncheck the box or tell Claude "do not send the journal". A project under NDA can be excluded: the checkbox "Do not send this project" or the phrase "do not send this project" to Claude. If you turn off the main checkbox, everything already sent is deleted. Details and the privacy policy: [DATA.md](DATA.md).
 
 **Editors' chat.** Questions, bugs, wishes, techniques: [t.me/+Fw5nSiqUkCswNjBi](https://t.me/+Fw5nSiqUkCswNjBi)
 
@@ -273,7 +273,7 @@ brew install yt-dlp ffmpeg          # macOS
 | `pr_get_timeline` / `pr_get_inout` | Any sequence's clips with borders in seconds; the render range after a manual trim |
 | `pr_delete_sequence` / `pr_move_to_bin` / `pr_list_bin` / `pr_save_project` | Project housekeeping |
 | `pr_build_sequences` | Many sequences from one spec: import, create, motion, keyframes, markers, open |
-| `pr_share` / `pr_update_bridge` | Help train the assistant (on by default since 0.8.3, off with one click, see [DATA.md](DATA.md)); update in one sentence: "update the bridge" |
+| `pr_share` / `pr_update_bridge` | Help train the assistant (off unless the editor opts in, since 0.9; see [DATA.md](DATA.md)); update in one sentence: "update the bridge" |
 | `pr_journal_snapshot` / `pr_journal_report` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report |
 
 → **Full tool reference + ExtendScript recipes:** [`docs/tools.md`](docs/tools.md)
@@ -282,7 +282,7 @@ brew install yt-dlp ffmpeg          # macOS
 
 - **Updates.** `pr_status` says when a new release is out. The editor tells Claude "update the bridge"; `pr_update_bridge` pulls and reinstalls a git install (never touching local edits) or hands a Claude Desktop install the new `.mcpb`.
 - **Updates arrive on their own (0.8.6).** A git install moves itself to each new release in the background (fast-forward to the release tag, never over local edits or commits, only on the default branch); Claude says when a restart is needed. Off: `pk.js update auto off` or "do not update on your own". A Claude Desktop bundle still updates with "update the bridge".
-- **Sharing the journal.** On by default since 0.8.3, off with one click (panel checkbox) or one sentence to Claude; Claude tells the editor once. An earlier no stays a no. While on, every 10 minutes the bridge reads Premiere's new Auto-Save files and saved projects (found from Premiere's own recent projects list, so work done with Claude closed is caught up) and, since 0.8.7, DaVinci Resolve projects (each `Project.db` in Resolve's project library, read from a copy, plus project backups and `.drp` files in Resolve's backup folder) into the journal and sends new decisions and sequence shapes, anonymized with a salt that never leaves the machine. Only work done after the first run of 0.8.3 (or after turning it back on) is sent, and any project can be kept out for good (NDA): panel checkbox or "do not send this project". A later no deletes everything sent. `pk.js share status | on | off | preview | send | doctor | exclude [project]`; `doctor` says in words why nothing went. Full terms and privacy policy: [DATA.md](DATA.md).
+- **Sharing the journal.** Since 0.9 off unless the editor opts in (panel checkbox or one sentence to Claude); an editor who never chose is told once that nothing leaves the machine and how to opt in. An earlier yes stays a yes, an earlier no stays a no. From 0.8.3 to 0.8.10 it was on by default. Every 10 minutes, whether sharing is on or off, the bridge reads Premiere's new Auto-Save files and saved projects (found from Premiere's own recent projects list, so work done with Claude closed is caught up) and, since 0.8.7, DaVinci Resolve projects (each `Project.db` in Resolve's project library, read from a copy, plus project backups and `.drp` files in Resolve's backup folder) into the local journal. Only while sharing is on does it send new decisions and sequence shapes, anonymized with a salt that never leaves the machine; with sharing off no request is made. Only work done after the editor turned sharing on is sent, and any project can be kept out for good (NDA): panel checkbox or "do not send this project". A later no deletes everything sent. `pk.js share status | on | off | preview | send | doctor | exclude [project]`; `doctor` says in words why nothing went. Full terms and privacy policy: [DATA.md](DATA.md).
 - **Editors' chat:** [t.me/+Fw5nSiqUkCswNjBi](https://t.me/+Fw5nSiqUkCswNjBi)
 
 ### New in 0.7: the editor's journal
@@ -497,7 +497,7 @@ Look for [`good first issue`](https://github.com/koptsev63/premiere-claude-bridg
 
 ## Privacy
 
-Journal sharing is on by default and off with one click on "Help train the assistant"; turning it off deletes everything sent. What goes, what never goes, who keeps it and how to delete it: [DATA.md](DATA.md), the privacy policy.
+Journal sharing is off unless you tick "Help train the assistant" (since 0.9); without it nothing leaves your computer and the journal stays local. Turning it off later deletes everything sent. What goes, what never goes, who keeps it and how to delete it: [DATA.md](DATA.md), the privacy policy.
 
 ## License
 

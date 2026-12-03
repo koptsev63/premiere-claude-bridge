@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.9.0] - Unreleased
+
+Nothing leaves the machine unless the editor opts in, and the local journal
+runs regardless of sharing.
+
+### Changed
+- The local journal no longer depends on sharing. Every 10 minutes the
+  autopilot reads new Premiere autosaves and saved projects and DaVinci
+  Resolve saves into the journal on this machine, whether sharing is on or
+  off. Before, the whole round was skipped while sharing was off. Only the
+  send to the receiver waits for the editor's yes; with sharing off no
+  request is made.
+- Sharing is opt-in: on only after an explicit yes (panel checkbox
+  "Help train the assistant", `pr_share consent=true`, `pk.js share on`).
+  **Behaviour change for existing users who never chose:** under 0.8.3-0.8.10
+  they were sharing by default; after this update sending stops. What was
+  sent in that period stays on the receiver until the editor says no
+  (`pr_share consent=false`, or ticking and clearing the checkbox), which
+  deletes it. An explicit earlier yes stays a yes, an explicit no stays a no.
+  Opting in starts from that moment: work done while sharing was off never
+  goes. `consentVersion` sent with each batch is now 3.
+- `pr_status` tells an editor who never chose, once, that nothing leaves the
+  machine, the journal stays local, and how to opt in (replaces the 0.8.3
+  "on by default" notice; editors who heard the old notice hear the new one
+  once). The panel hint and state lines say the same; `pr_share doctor` says
+  whether sharing is off by default or by the editor's no.
+
+### Fixed
+- Test: the "sequence too big to read" origin test is deterministic (a
+  virtual clock in the fake Premiere instead of a wall-clock busy wait); it
+  failed intermittently on a loaded machine. Code unchanged.
+
 ## [0.8.10] - 2026-11-20 - the measurements were audited against a viewer
 
 Three days of real use, then an audit. An editor looked at every cut the motion

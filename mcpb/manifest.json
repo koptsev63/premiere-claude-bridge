@@ -176,7 +176,7 @@
     },
     {
       "name": "pr_share",
-      "description": "Help train the assistant: anonymized journal sharing, on by default, off on request"
+      "description": "Help train the assistant: anonymized journal sharing, off unless the editor opts in"
     },
     {
       "name": "pr_update_bridge",

@@ -227,7 +227,9 @@ New-ItemProperty -Path "HKCU:\Software\Adobe\CSXS.12" -Name PlayerDebugMode -Val
 mklink /D "$env:APPDATA\Adobe\CEP\extensions\com.koptsev.claude-bridge" "$(Get-Location)\cep-extension"
 ```
 
-Restart Premiere → **Window → Extensions → Claude Bridge** → green "Connected to Claude".
+Then, once: `node mcp-server/recorder.js config` (tells the journal recorder where the bridge and node are; a Claude session with the bridge writes the same file on start).
+
+Restart Premiere → **Window → Extensions → Claude Bridge** → green "Connected to Claude". The Journal light at the top turns green within a minute of opening a saved project.
 
 ### First connection (where people get stuck)
 
@@ -325,6 +327,22 @@ Since 0.9 the local journal is also a record that shows tampering:
   canonical JSON). `pk.js journal verify [project]` / `pr_journal_verify`
   says whether the chain holds, the first broken line, and how many lines
   are pre-chain (written before 0.9). None of this is sent when sharing is on.
+
+#### The recorder: a journal without a Claude session (0.9)
+
+The panel's bundle has a second, invisible extension that starts with
+Premiere. It records the journal while you edit, with no Claude session
+open and nothing to click; the panel only shows a light ("Recording - last
+recorded 14:32"), today's decisions by origin, the chain check, and an
+"Export AI cue sheet" button. It reads the timeline when Premiere reports a
+change (after 5 s of quiet) and every 60 s while a saved project is open,
+each read limited to 3 s of Premiere's time; an unchanged timeline writes
+nothing. It needs a node on the machine (the one the bridge runs with) and
+`~/.premiere-bridge/config.json`, which the bridge writes on start; without
+a Claude session run `node mcp-server/recorder.js config` once. Off: untick
+"Record" in the panel, or create `~/.premiere-bridge/recorder-off`. Errors
+go to `~/.premiere-bridge/recorder.log`. Details and a live test:
+[docs/install.md](docs/install.md#the-headless-recorder-09).
 
 #### AI cue sheet
 

@@ -75,6 +75,39 @@ runs regardless of sharing.
   of what the bridge observed on this computer, not a certificate or proof
   of authorship, and says so in the document. Sample:
   `examples/cuesheet-sample.html`.
+- Headless recorder: a second, invisible extension in the panel's bundle
+  (`com.koptsev.claude-bridge.recorder`, AutoVisible false, starts on
+  Premiere's ApplicationActivate). It keeps the local journal while the
+  editor works, with no Claude session open and nothing to click. It binds
+  `onProjectChanged`, `onActiveSequenceChanged` and
+  `onActiveSequenceStructureChanged` (5 s debounce, a read at least every
+  60 s while changes keep coming) and polls every 60 s while a saved project
+  is open. Each read is the bridge's time-bounded snapshot with a 3 s limit;
+  an unchanged timeline saves nothing; a read slower than 1.5 s doubles the
+  poll interval up to 5 min. The logic runs in `node mcp-server/recorder.js
+  run` (`lib/recorder.js`, tested with the ExtendScript call mocked); the
+  CEP page only forwards events and evaluates the read. It writes
+  `recorder_start` (recorder `cep-recorder`, every 60 s) so coverage gaps
+  work, `~/.premiere-bridge/recorder-status.json` for the panel, and errors
+  to `~/.premiere-bridge/recorder.log` only. No dialogs.
+- Off switch: the panel's "Record" checkbox, `node mcp-server/recorder.js
+  off|on`, or the file `~/.premiere-bridge/recorder-off`; while it exists
+  the recorder reads nothing.
+- Panel "Journal" view, first in the panel: a recording light (green when
+  the recorder is alive and looked at the timeline in the last 3 minutes)
+  with "last recorded HH:MM", today's decisions by origin, the hash-chain
+  check, and "Export AI cue sheet" (writes the cue sheet for the open
+  project and opens `~/.premiere-bridge/exports/`). The connection block
+  is unchanged below it; the default panel height is 380 px.
+- `~/.premiere-bridge/config.json` (bridge folder and node binary), written
+  by the MCP server on every start and by `node mcp-server/recorder.js
+  config`. The CEP pages fall back to the `mcp-server/` next to a symlinked
+  `cep-extension/` and to the usual node locations.
+
+### Changed (recorder)
+- `ops.recordLiveSnapshot` split out of `journalSnapshot`; a recorder read
+  that finds the timeline unchanged marks the snapshot verified like a
+  `live` one does (`ai-verified.json`).
 
 ### Fixed
 - Test: the "sequence too big to read" origin test is deterministic (a

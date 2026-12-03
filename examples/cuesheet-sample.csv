@@ -1,0 +1,5 @@
+Sequence,Record in,Record out,FPS,Track,Source clip,Decision type,Origin,Origin (plain),Origin reason,AI client,AI model,AI client version,AI action id,Fate,Event time (UTC),Event hash
+Main cut,00:00:04:10,00:00:10:00,25,V1,b.mp4,trim_head,via_bridge_ai,AI proposed via bridge (logged),,claude-code,claude-opus-5-5,2.1.0,a_trim0001,kept,2026-11-22T10:08:00.000Z,5964377cee349331ac2a7bf89f36d00bbbcf91500ab9180ac73414b919fc4c6b
+Main cut,00:00:10:00,00:00:12:00,25,V1,"take 3, ""alt"".mov",trim_tail,not_via_bridge,No bridge AI call recorded,,,,,,,2026-11-22T10:08:00.000Z,13bc5245340da7036bac2c07a70303d165f7ac69cf9d4e7e435c6ae0006956b9
+Teaser,00:00:01:00,00:00:06:00,24,V2,d.mp4,move,not_via_bridge,No bridge AI call recorded,,,,,,,2026-11-22T10:08:00.000Z,f1c5e4c75b1aef76a20287f4ffd68978fd379221e31c329082bcef2986677065
+Main cut,00:00:00:00,00:00:03:00,25,V1,a.mp4,trim_tail,unresolved,Unresolved,ai_action_effect_unknown,,,,,,2026-11-22T10:10:00.000Z,c0ba6d330067bf57b2e16af1d6016f5fc1ae0239e272c4ed68d062368b0d639d

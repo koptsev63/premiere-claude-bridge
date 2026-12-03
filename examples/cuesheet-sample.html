@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AI cue sheet - edit decision record - Film.prproj</title>
+<style>
+@page { size: A4 landscape; margin: 12mm; }
+* { box-sizing: border-box; }
+body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 10pt; color: #111; margin: 0 auto; max-width: 297mm; padding: 8mm; }
+h1 { font-size: 16pt; margin: 0 0 4mm; }
+h2 { font-size: 11.5pt; margin: 6mm 0 2mm; border-bottom: 1px solid #999; padding-bottom: 1mm; }
+.statement { border: 1.5px solid #111; padding: 3mm 4mm; margin: 0 0 4mm; font-size: 10pt; }
+dl.meta { display: grid; grid-template-columns: 48mm 1fr; gap: 1mm 4mm; margin: 0; }
+dl.meta dt { font-weight: 600; }
+dl.meta dd { margin: 0; overflow-wrap: anywhere; }
+ul { margin: 1mm 0 1mm 5mm; padding: 0; }
+.bad { font-weight: 700; }
+.mono { font-family: Menlo, Consolas, monospace; font-size: 8pt; overflow-wrap: anywhere; }
+table { border-collapse: collapse; width: 100%; font-size: 8pt; }
+th, td { border: 0.6px solid #888; padding: 1mm 1.4mm; vertical-align: top; text-align: left; }
+th { background: #eee; }
+thead { display: table-header-group; }
+tr { page-break-inside: avoid; break-inside: avoid; }
+td.tc { font-family: Menlo, Consolas, monospace; white-space: nowrap; }
+td.hash { font-family: Menlo, Consolas, monospace; font-size: 6.5pt; overflow-wrap: anywhere; max-width: 30mm; }
+.o-via_bridge_ai { background: #f3f3f3; }
+table.declared td { height: 9mm; }
+.sign { margin-top: 10mm; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8mm; }
+.sign div { border-top: 1px solid #111; padding-top: 1mm; font-size: 9pt; }
+.foot { margin-top: 6mm; font-size: 8pt; color: #444; }
+@media print { body { padding: 0; max-width: none; } h2 { break-after: avoid; } }
+</style>
+</head>
+<body>
+<h1>AI cue sheet - edit decision record</h1>
+<p class="statement">This document lists edit decisions recorded by premiere-claude-bridge on this computer. It records what was observed; it is not a certificate or proof of authorship. Edits made with tools outside the bridge, or while the recorder was not running, are not observed.</p>
+<h2>Header</h2>
+<dl class="meta">
+<dt>Project</dt><dd>Film.prproj</dd>
+<dt>Sequences covered</dt><dd>Main cut, Teaser</dd>
+<dt>Period</dt><dd>2026-11-22T10:01:00.000Z to 2026-11-22T10:10:00.000Z</dd>
+<dt>Recorder coverage</dt><dd><ul><li>2026-11-22T10:01:00.000Z to 2026-11-22T10:02:00.000Z</li><li>2026-11-22T10:08:00.000Z to 2026-11-22T10:10:00.000Z</li></ul></dd>
+<dt>Gaps (not observed)</dt><dd class="bad"><ul><li>2026-11-22T10:02:00.000Z to 2026-11-22T10:08:00.000Z (360 s without a look)</li></ul></dd>
+<dt>Decisions spanning a gap</dt><dd>3 of 4 (made at some time in a window that was not fully observed)</dd>
+<dt>Hash chain, events.jsonl</dt><dd>OK</dd>
+<dt>Hash chain, events.origin.jsonl</dt><dd>OK</dd>
+<dt>Head hash</dt><dd><span class="mono">c0ba6d330067bf57b2e16af1d6016f5fc1ae0239e272c4ed68d062368b0d639d</span></dd>
+<dt>Tool</dt><dd>premiere-claude-bridge 0.8.10</dd>
+<dt>Generated</dt><dd>2026-12-03T12:00:00.000Z</dd>
+</dl>
+<h2>Summary</h2>
+<p>4 timeline decisions recorded in this period.</p>
+<ul>
+<li>AI proposed via bridge (logged): 1</li>
+<li>No bridge AI call recorded: 2</li>
+<li>Unresolved: 1</li>
+</ul>
+<p>By decision type: trim_tail 2, trim_head 1, move 1</p>
+<p>"No bridge AI call recorded" means only that no logged call through the bridge touched the edit; it does not say a person made it. "AI proposed via bridge (logged)" says how the edit reached the timeline, not who decided to keep it.</p>
+<h2>Decisions</h2>
+<table>
+<thead><tr><th>#</th><th>Sequence</th><th>Record in</th><th>Record out</th><th>Track</th><th>Source clip</th><th>Decision</th><th>Origin</th><th>AI client / model / version</th><th>AI action id</th><th>Fate</th><th>Event time (UTC)</th><th>Event hash</th></tr></thead>
+<tbody>
+<tr class="o-via_bridge_ai"><td>1</td><td>Main cut</td><td class="tc">00:00:04:10</td><td class="tc">00:00:10:00</td><td>V1</td><td>b.mp4</td><td>trim_head</td><td>AI proposed via bridge (logged)</td><td>claude-code / claude-opus-5-5 / 2.1.0</td><td class="mono">a_trim0001</td><td>kept</td><td class="mono">2026-11-22T10:08:00.000Z</td><td class="hash">5964377cee349331ac2a7bf89f36d00bbbcf91500ab9180ac73414b919fc4c6b</td></tr>
+<tr class="o-not_via_bridge"><td>2</td><td>Main cut</td><td class="tc">00:00:10:00</td><td class="tc">00:00:12:00</td><td>V1</td><td>take 3, &quot;alt&quot;.mov</td><td>trim_tail</td><td>No bridge AI call recorded</td><td></td><td class="mono"></td><td></td><td class="mono">2026-11-22T10:08:00.000Z</td><td class="hash">13bc5245340da7036bac2c07a70303d165f7ac69cf9d4e7e435c6ae0006956b9</td></tr>
+<tr class="o-not_via_bridge"><td>3</td><td>Teaser</td><td class="tc">00:00:01:00</td><td class="tc">00:00:06:00</td><td>V2</td><td>d.mp4</td><td>move</td><td>No bridge AI call recorded</td><td></td><td class="mono"></td><td></td><td class="mono">2026-11-22T10:08:00.000Z</td><td class="hash">f1c5e4c75b1aef76a20287f4ffd68978fd379221e31c329082bcef2986677065</td></tr>
+<tr class="o-unresolved"><td>4</td><td>Main cut</td><td class="tc">00:00:00:00</td><td class="tc">00:00:03:00</td><td>V1</td><td>a.mp4</td><td>trim_tail</td><td>Unresolved <span class="mono">(ai_action_effect_unknown)</span></td><td></td><td class="mono"></td><td></td><td class="mono">2026-11-22T10:10:00.000Z</td><td class="hash">c0ba6d330067bf57b2e16af1d6016f5fc1ae0239e272c4ed68d062368b0d639d</td></tr>
+</tbody>
+</table>
+<h2>Other AI tools used in this production (declared by the producer, not recorded)</h2>
+<p>To be filled in by the producer: the phases of production, the nature and purpose of the use, and the tools (as asked by art. 3.4.3 of the Goya 2027 rules). The bridge did not observe these.</p>
+<table class="declared"><thead><tr><th style="width:28%">Tool</th><th style="width:22%">Phase</th><th>Nature and purpose</th></tr></thead><tbody>
+<tr><td></td><td></td><td></td></tr>
+<tr><td></td><td></td><td></td></tr>
+<tr><td></td><td></td><td></td></tr>
+<tr><td></td><td></td><td></td></tr>
+<tr><td></td><td></td><td></td></tr>
+<tr><td></td><td></td><td></td></tr>
+<tr><td></td><td></td><td></td></tr>
+<tr><td></td><td></td><td></td></tr>
+</tbody></table>
+<div class="sign"><div>Producer (name)</div><div>Signature</div><div>Date</div></div>
+<p class="foot">This document lists edit decisions recorded by premiere-claude-bridge on this computer. It records what was observed; it is not a certificate or proof of authorship. Edits made with tools outside the bridge, or while the recorder was not running, are not observed. Generated by premiere-claude-bridge 0.8.10 from the local journal.</p>
+</body>
+</html>

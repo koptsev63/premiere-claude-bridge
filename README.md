@@ -274,7 +274,7 @@ brew install yt-dlp ffmpeg          # macOS
 | `pr_delete_sequence` / `pr_move_to_bin` / `pr_list_bin` / `pr_save_project` | Project housekeeping |
 | `pr_build_sequences` | Many sequences from one spec: import, create, motion, keyframes, markers, open |
 | `pr_share` / `pr_update_bridge` | Help train the assistant (off unless the editor opts in, since 0.9; see [DATA.md](DATA.md)); update in one sentence: "update the bridge" |
-| `pr_journal_snapshot` / `pr_journal_report` / `pr_journal_verify` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report; the hash-chain check (0.9) |
+| `pr_journal_snapshot` / `pr_journal_report` / `pr_journal_verify` / `pr_journal_cuesheet` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report; the hash-chain check and the AI cue sheet export (0.9) |
 
 → **Full tool reference + ExtendScript recipes:** [`docs/tools.md`](docs/tools.md)
 
@@ -325,6 +325,21 @@ Since 0.9 the local journal is also a record that shows tampering:
   canonical JSON). `pk.js journal verify [project]` / `pr_journal_verify`
   says whether the chain holds, the first broken line, and how many lines
   are pre-chain (written before 0.9). None of this is sent when sharing is on.
+
+#### AI cue sheet
+
+`pk.js journal cuesheet "podcast.prproj"` (or `pr_journal_cuesheet`, or
+"make the AI cue sheet" to Claude) writes a CSV and a printable HTML to
+`~/.premiere-bridge/exports/`: every recorded timeline decision with its
+record timecode, track, source clip, type and origin ("AI proposed via
+bridge (logged)" with client, model and action id; "No bridge AI call
+recorded"; "Unresolved"), plus coverage gaps and the hash-chain check in
+the header, and a blank section where the producer declares other AI tools
+used. Options: `--seq`, `--from`, `--to`, `--out`, `--full-paths`. It is a
+record of what the bridge observed on this computer to attach to an AI-use
+declaration, not a certificate or proof of authorship: edits made outside
+the bridge or while no recorder ran are not in it. Sample:
+[examples/cuesheet-sample.html](examples/cuesheet-sample.html).
 
 ### New in 0.6: sequences without a single click
 

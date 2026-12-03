@@ -56,6 +56,25 @@ runs regardless of sharing.
   `pk.js journal verify [project]` (all journals if none) and the MCP tool
   `pr_journal_verify` report: chain ok, the first broken line and why,
   pre-chain line count.
+- AI cue sheet: `pk.js journal cuesheet [project] [--seq name] [--from ISO]
+  [--to ISO] [--out dir] [--full-paths]` and the MCP tool
+  `pr_journal_cuesheet` write `cuesheet-<project>-<date>.csv` and `.html`
+  (default `~/.premiere-bridge/exports/`): the journal's timeline decisions
+  laid out like a music cue sheet, for a producer to attach to an AI-use
+  declaration. One row per decision: sequence, record timecode in/out
+  (non-drop unless the sequence is marked drop-frame), track, source clip
+  (file name, full path on request), decision type, origin in plain words
+  ("AI proposed via bridge (logged)", "No bridge AI call recorded",
+  "Unresolved"), AI client, model, client version and action id for logged
+  AI calls, fate, event time and hash. The header gives the period,
+  recorder coverage windows and gaps, the hash-chain result (OK, broken at
+  line N, pre-chain lines) and head hash, and counts by origin and type.
+  The HTML is a single printable A4 page set with no scripts or external
+  assets, and a blank section for other AI tools the producer declares
+  (tool, phase, nature and purpose) with a signature line. It is a record
+  of what the bridge observed on this computer, not a certificate or proof
+  of authorship, and says so in the document. Sample:
+  `examples/cuesheet-sample.html`.
 
 ### Fixed
 - Test: the "sequence too big to read" origin test is deterministic (a

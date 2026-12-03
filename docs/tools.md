@@ -286,6 +286,31 @@ away from the nearest picture cut, J = leads, L = trails), tracks used.
 `unchainedAfterStart`, `head` (`ok` / `mismatch` / `missing`). Neither
 given: every journal under the journal root.
 
+### `pr_journal_cuesheet`
+`{dir? | project?, seq?, from?, to?, out?, fullPaths?}` (0.9): the AI cue
+sheet (`lib/cuesheet.js`). Writes `<out>/cuesheet-<project>-<date>.csv` and
+`.html` (default `out`: `~/.premiere-bridge/exports/`, `PREMIERE_EXPORT_DIR`).
+One row per timeline decision: sequence, record timecode in/out
+(`HH:MM:SS:FF` from the sequence's fps in the snapshots; drop-frame with `;`
+only if the snapshot marks the sequence `dropFrame` at 29.97/59.94,
+otherwise non-drop), track (`V1`, `A2`), source clip (file name; full path
+with `fullPaths`), decision type, origin (`via_bridge_ai` "AI proposed via
+bridge (logged)", `not_via_bridge` "No bridge AI call recorded",
+`unresolved` "Unresolved" with its reason), AI client / model / client
+version / action id for logged AI calls, fate (`kept` / `changed` /
+`removed`), event time (UTC ISO) and event hash. Header: project, sequences,
+period (`from`/`to`, else the span of the listed decisions), recorder
+coverage windows and gaps, decisions spanning a gap, hash-chain result per
+file (`OK` / `broken at line N`, pre-chain line count) and head hash,
+counts by origin and type, tool version. CSV is UTF-8, RFC 4180, CRLF. The
+HTML is one printable A4 file (inline CSS, no scripts, no external assets)
+with the fixed statement that it is a record of what was observed, not a
+certificate or proof of authorship, and an empty section "Other AI tools
+used in this production (declared by the producer, not recorded)" (tool,
+phase, nature and purpose) with a signature line. Returns the two paths,
+counts, gaps and the chain result. Local only, no Premiere needed.
+Sample: `examples/cuesheet-sample.html`.
+
 ### `pk.js journal ...`
 ```bash
 node mcp-server/pk.js journal snapshot [--dir D] [--note "..."]
@@ -295,6 +320,7 @@ node mcp-server/pk.js journal diff [A.json B.json] --project "podcast.prproj"
 node mcp-server/pk.js journal ls --project "podcast.prproj"
 node mcp-server/pk.js journal verify ["podcast.prproj"]   # exit 1 if a chain is broken
 node mcp-server/pk.js journal report --project "podcast.prproj" --md
+node mcp-server/pk.js journal cuesheet "podcast.prproj" [--seq "Main cut"] [--from 2026-11-01] [--to 2026-11-30T23:59:59Z] [--out DIR] [--full-paths]
 ```
 `import` groups files by project (an Auto-Save folder holds every project
 ever opened) and orders them by the time in the file name.

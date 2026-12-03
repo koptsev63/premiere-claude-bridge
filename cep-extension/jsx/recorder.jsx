@@ -1,7 +1,11 @@
 // recorder.jsx -- the headless recorder's only ExtendScript (0.9).
-// It binds three Premiere events and forwards each as a CSXS event to
-// recorder.html; it reads nothing itself. The timeline read is the bridge's
-// time-bounded snapshot, sent from node (mcp-server/lib/recorder.js).
+// It binds Premiere events and forwards each as a CSXS event to recorder.html;
+// it reads nothing itself.
+//   file mode (default): only onActiveSequenceChanged (a project opened, a tab
+//     switched). node then asks for app.project.path, one property read; the
+//     edit itself is read from the saved project files, outside Premiere.
+//   live mode (opt-in): also onProjectChanged and onActiveSequenceStructureChanged;
+//     node answers them with the time-bounded timeline read (mcp-server/lib/recorder.js).
 // app.bind replaces an earlier bind of the same event in this ExtendScript
 // engine; host.jsx binds none of these three.
 
@@ -16,12 +20,14 @@ function __claudeRecorderFire(kind) {
   } catch (err) {}
 }
 
-function __claudeRecorderBind() {
+function __claudeRecorderBind(mode) {
   try {
     if (!__claudeRecorderXO) __claudeRecorderXO = new ExternalObject("lib:PlugPlugExternalObject");
-    app.bind("onProjectChanged", function () { __claudeRecorderFire("project"); });
     app.bind("onActiveSequenceChanged", function () { __claudeRecorderFire("activeSequence"); });
-    app.bind("onActiveSequenceStructureChanged", function () { __claudeRecorderFire("structure"); });
+    if (mode === "live") {
+      app.bind("onProjectChanged", function () { __claudeRecorderFire("project"); });
+      app.bind("onActiveSequenceStructureChanged", function () { __claudeRecorderFire("structure"); });
+    }
     return "bound";
   } catch (err) {
     return "bind failed: " + err.toString();

@@ -53,7 +53,7 @@ function setup(answers, over = {}) {
     if (a instanceof Error) throw a;
     return typeof a === "string" ? a : JSON.stringify(a);
   };
-  const rec = R.createRecorder({ evalJsx, home, journalRoot: root, timers, startDelayMs: 0, ...over });
+  const rec = R.createRecorder({ mode: "live", evalJsx, home, journalRoot: root, timers, startDelayMs: 0, listProcesses: async () => [], ...over });
   return { home, root, timers, calls, rec, done: () => { rec.stop("test"); rmSync(home, { recursive: true, force: true }); } };
 }
 
@@ -188,7 +188,7 @@ test("serveStdio: eval requests out, results and change events in; stdin end sto
   const home = tmp(), input = new PassThrough(), output = new PassThrough();
   let ended = false, buf = "";
   output.on("data", (d) => { buf += d; });
-  const rec = R.serveStdio({ input, output, home, journalRoot: join(home, "journal"), startDelayMs: 0, onEnd: () => { ended = true; } });
+  const rec = R.serveStdio({ mode: "live", input, output, home, journalRoot: join(home, "journal"), startDelayMs: 0, listProcesses: async () => [], onEnd: () => { ended = true; } });
   try {
     await new Promise((r) => setTimeout(r, 20));
     const req = JSON.parse(buf.split("\n")[0]);

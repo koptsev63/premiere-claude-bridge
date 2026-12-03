@@ -1,7 +1,10 @@
 // The headless recorder's CEP side (0.9): no UI, no dialogs. It forwards
-// Premiere's change events to `node mcp-server/recorder.js run` and runs the
+// Premiere's events to `node mcp-server/recorder.js run` and runs the
 // ExtendScript that process asks for. All logic lives in node
 // (mcp-server/lib/recorder.js); errors go to ~/.premiere-bridge/recorder.log.
+// File mode (default): one event (active sequence changed) and, from node,
+// only the app.project.path question. Live mode (config.json opt-in): the
+// change events and the timeline read.
 (function () {
   "use strict";
   var cs = new CSInterface();
@@ -69,10 +72,12 @@
   // Premiere's events -> node (which debounces them).
   cs.addEventListener(L.EVENT_TYPE, function (ev) { send({ type: "changed", kind: (ev && ev.data) || "change" }); });
 
+  var cfg0 = L.readConfig();
+  var mode = cfg0 && cfg0.recorder && cfg0.recorder.mode === "live" ? "live" : "file";
   var jsx = cs.getSystemPath(SystemPath.EXTENSION) + "/jsx/recorder.jsx";
   cs.evalScript("$.evalFile(" + JSON.stringify(jsx) + ")", function () {
-    cs.evalScript("__claudeRecorderBind()", function (res) {
-      if (res !== "bound") L.logLine("event bind: " + res + " (the 60 s poll still records)");
+    cs.evalScript("__claudeRecorderBind(" + JSON.stringify(mode) + ")", function (res) {
+      if (res !== "bound") L.logLine("event bind: " + res + (mode === "live" ? " (the 60 s poll still records)" : " (saves are still recorded; the project is found from them)"));
     });
   });
 

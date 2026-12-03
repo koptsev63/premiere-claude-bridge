@@ -5,6 +5,7 @@
 //   node recorder.js summary [--project P] today's decisions by origin + chain check for a project
 //   node recorder.js cuesheet [--project P] write the AI cue sheet (same as pk.js journal cuesheet)
 //   node recorder.js off | on             the off switch (~/.premiere-bridge/recorder-off)
+//   node recorder.js mode [file|live]     show or set how it records (file = saved projects, default)
 //   node recorder.js config               write ~/.premiere-bridge/config.json (where the bridge and node are)
 
 import { readFileSync } from "node:fs";
@@ -38,11 +39,14 @@ try {
     print(journalCueSheet({ dir: d }));
   } else if (cmd === "off" || cmd === "on") {
     print({ off: R.setOff(cmd === "off") });
+  } else if (cmd === "mode") {
+    const m = rest.find((a) => !a.startsWith("--"));
+    print(m ? R.setMode(m) : { mode: R.readMode() });
   } else if (cmd === "config") {
     const version = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
     print(R.writeBridgeConfig({ bridgePath: here, version }));
   } else {
-    throw new Error("recorder.js: run | status | summary | cuesheet | off | on | config");
+    throw new Error("recorder.js: run | status | summary | cuesheet | off | on | mode [file|live] | config");
   }
 } catch (e) {
   print({ error: (e.data && e.data.error) || e.message });

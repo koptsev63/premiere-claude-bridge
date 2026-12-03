@@ -427,6 +427,32 @@ export const RESOLVE_SUFFIX = ".resolve";
 const RESOLVE_SUFFIX_RE = /\.resolve$/;
 export const resolveJournalKey = (project) => JR.slug(project) + RESOLVE_SUFFIX;
 
+// Where Premiere puts the auto-saves of one project (the headless recorder):
+// next to the project, in each version's Documents folder, the folder set in
+// the preferences, Creative Cloud Files. Only folders that exist.
+export function autosaveFoldersFor(projectPath, { bases = prefsBases() } = {}) {
+  const folders = new Set();
+  if (projectPath) folders.add(join(dirname(projectPath), AUTOSAVE_DIR));
+  const prefs = premierePrefs(bases);
+  for (const p of prefs) {
+    folders.add(join(p.versionDir, AUTOSAVE_DIR));
+    const v = p.autoSaveFolder;
+    if (v && !/^SameAsProject$|^MyDocuments$/i.test(v)) folders.add(/Auto-Save/i.test(basename(v)) ? v : join(v, AUTOSAVE_DIR));
+  }
+  if (prefs.some((p) => p.toCloud)) {
+    try { for (const n of readdirSync(homedir())) if (/^Creative Cloud Files/.test(n)) folders.add(join(homedir(), n, AUTOSAVE_DIR)); } catch {}
+  }
+  return [...folders].filter(isDir);
+}
+
+// Saved projects this machine knows of (the live bridge, Premiere's recent list), newest first.
+export function knownProjects(state, { bases = prefsBases() } = {}) {
+  const set = new Set((state?.projectFiles || []).filter((f) => !inAutoSave(f)));
+  for (const p of premierePrefs(bases)) for (const f of p.mru) if (/\.prproj$/i.test(f) && !inAutoSave(f)) set.add(f);
+  const mt = (f) => { try { return statSync(f).mtimeMs; } catch { return -1; } };
+  return [...set].map((f) => ({ f, m: mt(f) })).filter((x) => x.m >= 0).sort((a, b) => b.m - a.m).map((x) => x.f);
+}
+
 export function autosaveFolders(state) {
   return (state.projectDirs || []).map((d) => join(d, "Adobe Premiere Pro Auto-Save")).filter((d) => existsSync(d));
 }

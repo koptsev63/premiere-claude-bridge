@@ -1,11 +1,50 @@
-# AI assistant editor for Premiere Pro and DaVinci Resolve
+# An open record of AI use in film editing
 
-**premiere-claude-bridge** is a free, open-source MCP server that lets Claude Code or Codex do the assistant editor's work inside your own project. You ask in plain language. It logs the footage, transcribes the speech, lays out a rough cut on your timeline and checks the result before you ship it.
+**premiere-claude-bridge** keeps an open, vendor-neutral record of what AI did in the edit of a film. It is for the people who ask about it: producers, funds, festivals and insurers. It works on Adobe Premiere Pro and DaVinci Resolve, and it is MIT-licensed.
+
+It does not need to be installed on the day the edit starts. Point it at the saved states of a finished film (Premiere auto-saves and project files, Resolve projects, backups and `.drp` exports) and one command rebuilds the edit decisions from save to save and the origin of each one, as far as the logs on that computer allow.
+
+The record says what it saw and what it did not see: saves it could read, gaps between them, AI tools that keep no log on the computer. There is no "human" label. Statements about human involvement are left to the producer to sign. It is a record, not a certificate.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![MCP](https://img.shields.io/badge/Model%20Context%20Protocol-compatible-blue.svg)](https://modelcontextprotocol.io/)
 [![Status: Beta](https://img.shields.io/badge/status-beta-yellow.svg)](#status)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#contributing)
+
+## Make the record for a finished film
+
+You need Node.js 20 or newer and a clone of this repo (`cd mcp-server && npm install`). Neither Premiere nor Resolve has to be running.
+
+```bash
+# Premiere: the project's Auto-Save folder, or one or more .prproj files
+node mcp-server/pk.js journal declare "<Auto-Save folder>"
+
+# Resolve: a Project.db or project folder from the project library, backups or .drp exports;
+# --as merges several files into one project history (e.g. versions v11, v12, v17)
+node mcp-server/pk.js journal declare v11.drp v12.drp v17.drp --as "Episode 3"
+
+# Also look for Claude Code and Codex session logs on this computer (tool names and times only)
+node mcp-server/pk.js journal declare "<Auto-Save folder>" --agent-logs
+
+# Later: check that nothing in the record changed
+node mcp-server/pk.js journal declare --check declaration.json
+```
+
+From Claude or Codex the same thing is the MCP tool `pr_journal_declare`. You get a folder (default `~/.premiere-bridge/exports/declaration-<project>-<date>/`) with:
+
+- `declaration.md`: the sheet for the producer. The columns of the Goya 2027 rules (art. 3.4.3: phase, nature, purpose, tool), a block for the declaration in the Spanish cultural certificate application (Orden CLT/641/2025) left for the producer to sign, what the record saw and did not see, and an integrity section.
+- `declaration.json`: everything in the sheet, every decision, every source file with its SHA-256, and a record digest.
+- `decisions.csv`: one row per decision.
+- `otio/<sequence>.otio`: each sequence as OpenTimelineIO, with the provenance in clip metadata.
+- `journal/`: the hash-chained journal built for this record. The editor's own journal is never touched.
+
+On the director's own teaser project (Premiere 26) it read 20 auto-saves from 9 Sep to 6 Oct 2026, 29 sequences, and rebuilt 847 decisions in about 7 seconds. Details: [docs/declaration.md](docs/declaration.md). One page for partners and grant reviewers: [docs/ONE-PAGER.md](docs/ONE-PAGER.md).
+
+The rest of this page is the tool the record grew out of: an AI assistant editor that works inside Premiere and Resolve.
+
+## The assistant editor: Claude or Codex inside Premiere and Resolve
+
+**premiere-claude-bridge** is also a free, open-source MCP server that lets Claude Code or Codex do the assistant editor's work inside your own project. You ask in plain language. It logs the footage, transcribes the speech, lays out a rough cut on your timeline and checks the result before you ship it.
 
 ![Claude builds, measures, fixes and grades a 40-second cut in Premiere Pro](docs/demo/full-pipeline.gif)
 
@@ -276,9 +315,17 @@ brew install yt-dlp ffmpeg          # macOS
 | `pr_delete_sequence` / `pr_move_to_bin` / `pr_list_bin` / `pr_save_project` | Project housekeeping |
 | `pr_build_sequences` | Many sequences from one spec: import, create, motion, keyframes, markers, open |
 | `pr_share` / `pr_update_bridge` | Help train the assistant (off unless the editor opts in, since 0.9; see [DATA.md](DATA.md)); update in one sentence: "update the bridge" |
-| `pr_journal_snapshot` / `pr_journal_report` / `pr_journal_verify` / `pr_journal_cuesheet` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report; the hash-chain check and the AI cue sheet export (0.9) |
+| `pr_journal_snapshot` / `pr_journal_report` / `pr_journal_verify` / `pr_journal_cuesheet` / `pr_journal_declare` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report; the hash-chain check and the AI cue sheet export (0.9); the AI use record for a finished film, from its saved states, and its integrity check (1.0) |
 
 → **Full tool reference + ExtendScript recipes:** [`docs/tools.md`](docs/tools.md)
+
+### New in 1.0: the AI use record for a finished film
+
+- `pk.js journal declare` / `pr_journal_declare` builds the record from saved states: a Premiere Auto-Save folder or `.prproj` files, a Resolve `Project.db` or project folder, project backups or `.drp` exports, or the name of a project the bridge already journals. `--as` merges several files into one project history. See [docs/declaration.md](docs/declaration.md).
+- Four origins: `via_bridge_ai`, `other_agent_window` (with `--agent-logs`, a time match with a Claude Code or Codex session log on this computer), `not_via_bridge`, `unresolved`. No "human" label.
+- Output: `declaration.md` (Goya 2027 art. 3.4.3 columns, a block for the Orden CLT/641/2025 declaration left to the producer, what was and was not seen), `declaration.json`, `decisions.csv`, one `.otio` per sequence with provenance under `premiere_claude_bridge`, and a hash-chained journal of the record's own.
+- `pk.js journal declare --check declaration.json` re-checks the record digest, the journal chain, the CSV and OTIO hashes and the source files still on disk. An integrity check, not a signature.
+- Checked on 20 auto-saves of the director's teaser project (847 decisions, about 7 s), on a whole Auto-Save folder of 107 auto-saves of 18 projects (about 50 s with 18 GB of agent logs), and on five saved versions of a Resolve 21 episode project. 119 OTIO files with 13,238 clips read back by opentimelineio 0.18.1.
 
 ### New in 0.8: updates in one sentence, sharing by consent
 

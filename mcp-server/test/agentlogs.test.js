@@ -17,6 +17,14 @@ test("classifyCall: editing MCP tools of Premiere and Resolve servers count, rea
   assert.equal(A.classifyCall({ name: "mcp__adobe-premiere-pro__trim_clip" }).nle, "premiere");
   assert.equal(A.classifyCall({ name: "mcp__telegram__resolve_username" }), null); // "resolve" in the tool, not the server
   assert.equal(A.classifyCall({ name: "mcp__davinci-resolve__get_timeline_items" }), null);
+  // The bridge's own tools that cannot change the timeline, by the bridge's own list.
+  for (const t of ["pr_save_project", "pr_set_playhead", "pr_import_media", "pr_export_ame", "pr_activate_sequence", "pr_open_sequences", "pr_move_to_bin", "pr_update_bridge", "pr_journal_declare"]) assert.equal(A.classifyCall({ name: "mcp__premiere__" + t }), null, t);
+  for (const t of ["pr_make_sequence", "pr_build_sequences", "pr_add_markers", "pr_set_motion"]) assert.ok(A.classifyCall({ name: "mcp__premiere__" + t }), t);
+  // Other Adobe apps and look-alike names are not this editor.
+  assert.equal(A.classifyCall({ name: "mcp__adobe-photoshop__apply_filter" }), null);
+  assert.equal(A.classifyCall({ name: "mcp__dns-resolver__lookup_host" }), null);
+  assert.equal(A.classifyCall({ name: "mcp__davinci_resolve__update_timeline_item" }).nle, "resolve");
+  assert.equal(A.classifyCall({ name: "mcp__davinci_resolve__append_list_items" }).nle, "resolve");
 });
 
 test("classifyCall: shell commands that drive an editor; other shell commands do not count", () => {

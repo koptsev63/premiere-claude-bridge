@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, appendFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, appendFileSync, existsSync, cpSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -102,7 +102,7 @@ test("declare: two auto-saves give one head trim, a sheet with the Goya and ICAA
   } finally { rmSync(s.base, { recursive: true, force: true }); }
 });
 
-test("declare --check: holds, then shows a changed csv, a changed journal line and a changed source", async () => {
+test("declare --check: holds, then shows a changed sheet, csv, journal line; a changed source is reported, not a fault; a copied record is checked against itself", async () => {
   const s = setup();
   try {
     const p = (await D.declare([s.auto], { out: s.out, root: s.root, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
@@ -110,6 +110,27 @@ test("declare --check: holds, then shows a changed csv, a changed journal line a
     assert.equal(c.ok, true, JSON.stringify(c));
     assert.equal(c.sources.same, 2);
     assert.match(c.note, /not a signature/);
+
+    const mdText = readFileSync(p.markdown, "utf8");
+    assert.match(mdText, /Record digest [^`]*`[0-9a-f]{64}`/);
+    writeFileSync(p.markdown, mdText.replace("- [ ] The work was not created", "- [x] The work was not created"));
+    c = await D.checkDeclaration(p.json);
+    assert.equal(c.ok, false); assert.equal(c.markdown.ok, false);
+    writeFileSync(p.markdown, mdText);
+    assert.equal((await D.checkDeclaration(p.json)).ok, true);
+
+    writeFileSync(join(s.auto, NAME1), gzipSync(xml({ bStart: 2 * TICK })));
+    c = await D.checkDeclaration(p.json);
+    assert.equal(c.sources.changed.length, 1);
+    assert.equal(c.ok, true); // the source changed after the record; the record itself did not
+
+    // A copy of the record, tampered: checked against its own journal, not the original's.
+    const copy = join(s.base, "copy");
+    cpSync(p.folder, copy, { recursive: true });
+    const cev = join(copy, "journal", JR.EVENTS_FILE);
+    writeFileSync(cev, readFileSync(cev, "utf8").replace("trim_head", "trim_tail"));
+    assert.equal((await D.checkDeclaration(join(copy, "declaration.json"))).journal.chainOk, false);
+    assert.equal((await D.checkDeclaration(p.json)).ok, true);
 
     appendFileSync(p.csv, "x\r\n");
     c = await D.checkDeclaration(p.json);
@@ -119,10 +140,6 @@ test("declare --check: holds, then shows a changed csv, a changed journal line a
     writeFileSync(ev, readFileSync(ev, "utf8").replace("trim_head", "trim_tail"));
     c = await D.checkDeclaration(p.json);
     assert.equal(c.journal.chainOk, false);
-
-    writeFileSync(join(s.auto, NAME1), gzipSync(xml({ bStart: 2 * TICK })));
-    c = await D.checkDeclaration(p.json);
-    assert.equal(c.sources.changed.length, 1);
 
     const j = JSON.parse(readFileSync(p.json, "utf8"));
     j.counts.decisions = 99;
@@ -173,7 +190,8 @@ test("declare on an existing bridge journal keeps the recorded origin: a logged 
     assert.equal(p.byOrigin.via_bridge_ai, 1);
     const json = JSON.parse(readFileSync(p.json, "utf8"));
     assert.equal(json.mode, "existing bridge journal");
-    assert.equal(json.journal.dir, dir);
+    assert.equal(json.journal.source, dir);
+    assert.equal(json.journal.dir, join(p.folder, "journal")); // a copy kept with the record
     const ai = json.decisions.find((d) => d.origin === "via_bridge_ai");
     assert.equal(ai.fate, "kept");
     assert.match(ai.tool, /claude-code 2\.1\.0 via premiere-claude-bridge \(MCP\); claude-opus-5-5/);
@@ -181,8 +199,10 @@ test("declare on an existing bridge journal keeps the recorded origin: a logged 
     assert.match(md, /Timeline edits made by AI tool calls: 1 head trims/);
     assert.match(md, /AI calls through the bridge: 1 decisions; kept as made 1/);
     assert.equal((await D.checkDeclaration(p.json)).ok, true);
-    // The bridge's journal is not rewritten by a declaration.
+    // The bridge's journal is not rewritten by a declaration, and the record still holds after it grows.
     assert.equal(JR.verify(dir).ok, true);
+    JR.appendEvents(dir, [{ type: "recorder_start", kind: "coverage", t: "2026-11-22T11:00:00.000Z", recorder: "watch", session: "rec-2" }]);
+    assert.equal((await D.checkDeclaration(p.json)).ok, true);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -203,4 +223,23 @@ test("savesCoverage: saves, median interval, long stretches, what was already in
   assert.equal(c.over1h, 1); assert.equal(c.over24h, 1);
   assert.equal(c.longest[0].seconds, 172800);
   assert.deepEqual(c.firstState, { t: "2026-10-01T10:00:00.000Z", sequences: 1, clips: 3 });
+});
+
+test("declare --agent-logs: a bridge call already judged by the bridge's own log is not counted again; old rows use 'from'", async () => {
+  const s = setup();
+  try {
+    const t = mid();
+    // The bridge logged from before these saves: its MCP calls are judged by its action log.
+    mkdirSync(s.root, { recursive: true });
+    writeFileSync(join(s.root, ".ai-tracking.json"), JSON.stringify({ since: "2026-01-01T00:00:00.000Z" }));
+    mkdirSync(join(s.claude, "-p"));
+    writeFileSync(join(s.claude, "-p", "a.jsonl"), JSON.stringify({ type: "assistant", timestamp: t, sessionId: "s", message: { content: [{ type: "tool_use", name: "mcp__premiere__pr_eval_jsx", input: {} }] } }) + "\n");
+    let p = (await D.declare([s.auto], { out: join(s.out, "a"), root: s.root, agentLogs: true, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
+    assert.equal(p.byOrigin.other_agent_window, 0);
+    assert.equal(p.byOrigin.not_via_bridge, 1);
+    // The same call through pk.js eval in a shell is not in the bridge's MCP log: it counts.
+    appendFileSync(join(s.claude, "-p", "a.jsonl"), JSON.stringify({ type: "assistant", timestamp: t, sessionId: "s", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "node pk.js eval 'x'" } }] } }) + "\n");
+    p = (await D.declare([s.auto], { out: join(s.out, "b"), root: s.root, agentLogs: true, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
+    assert.equal(p.byOrigin.other_agent_window, 1);
+  } finally { rmSync(s.base, { recursive: true, force: true }); }
 });

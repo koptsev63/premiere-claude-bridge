@@ -26,6 +26,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
+import { NOT_TIMELINE_TOOLS, TRACKED_TOOLS } from "./aiactions.js";
 
 export const CLAUDE_PROJECTS = process.env.CLAUDE_PROJECTS_DIR || join(homedir(), ".claude", "projects");
 export const CODEX_SESSIONS = process.env.CODEX_SESSIONS_DIR || join(homedir(), ".codex", "sessions");
@@ -35,15 +36,21 @@ export const CODEX_SESSIONS = process.env.CODEX_SESSIONS_DIR || join(homedir(), 
 // or a journal built on another computer, has no such log.
 export const BRIDGE_SERVERS = new Set(["premiere", "premiere-claude-bridge", "premiere_claude_bridge"]);
 
-const NLE_OF_NAME = [[/resolve|davinci/i, "resolve"], [/premiere|adobe|ppro/i, "premiere"]];
+// By whole words of a server name: "adobe-premiere-pro", "davinci_resolve", "ppro".
+// "adobe" alone is not enough (Photoshop, Illustrator), nor is "resolver".
 export function nleOf(text) {
-  for (const [re, nle] of NLE_OF_NAME) if (re.test(text || "")) return nle;
+  const words = new Set(String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  if (words.has("resolve") || words.has("davinci") || words.has("davinciresolve")) return "resolve";
+  if (words.has("premiere") || words.has("ppro") || words.has("premierepro")) return "premiere";
   return null;
 }
 
 // Tools that only look. A tool not on this list is counted as one that may edit.
-const READ_ONLY = /^(pr_)?(get|list|read|status|ping|probe|info|dialog_check|journal|share|update|find|search|describe|version|catalog|context|capabilities|help|check|verify|export_journal|health|whoami)(_|$)/i;
-export const isReadOnlyTool = (tool) => READ_ONLY.test(tool || "") || /(^|_)(get|list)_/i.test(tool || "");
+// Other servers' tools that only look, by the first word of the tool name.
+const READ_ONLY = /^(get|list|read|status|ping|probe|info|find|search|describe|version|catalog|context|capabilities|help|health|whoami|query|inspect)(_|$)/i;
+export const isReadOnlyTool = (tool) => READ_ONLY.test(tool || "");
+// This bridge's own tools: the bridge itself keeps the list of those that cannot change the timeline.
+const isBridgeReadOnly = (tool) => NOT_TIMELINE_TOOLS.has(tool) || (!TRACKED_TOOLS[tool] && /^pr_(get|list|journal)/.test(tool || ""));
 
 // Shell commands that drive an editor. Each gives the editor and a label.
 const SHELL_RULES = [
@@ -73,7 +80,7 @@ export function classifyCall({ name, namespace = null, text = "" }) {
   if (mcp) {
     const nle = nleOf(mcp.server) || (BRIDGE_SERVERS.has(mcp.server) ? "premiere" : null);
     if (!nle) return null;
-    if (isReadOnlyTool(mcp.tool)) return null;
+    if (BRIDGE_SERVERS.has(mcp.server) ? isBridgeReadOnly(mcp.tool) : isReadOnlyTool(mcp.tool)) return null;
     return { kind: "mcp", nle, server: mcp.server, tool: mcp.tool, bridge: BRIDGE_SERVERS.has(mcp.server), label: `MCP ${mcp.server}.${mcp.tool}` };
   }
   // A shell or code-running tool: look into what it ran (and MCP calls made from inside it).

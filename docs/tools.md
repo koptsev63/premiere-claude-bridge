@@ -311,6 +311,40 @@ phase, nature and purpose) with a signature line. Returns the two paths,
 counts, gaps and the chain result. Local only, no Premiere needed.
 Sample: `examples/cuesheet-sample.html`.
 
+### `pr_journal_declare`
+`{paths? | project?, as?, out?, agentLogs?, bridgeLog?, otio?, check?}` (1.0):
+the AI use record for a finished film (`lib/declare.js`). `paths`: a Premiere
+Auto-Save folder or `.prproj` files, a Resolve `Project.db` or project folder,
+project backups or `.drp` exports; or `project`, a journal the bridge already
+keeps. Rebuilds the decisions from save to save in a hash-chained journal of
+the record's own (the editor's journal is not touched) and gives each an
+origin: `via_bridge_ai` (a logged AI call through the bridge made it, effect
+matched), `other_agent_window` (only with `agentLogs`: a Claude Code or Codex
+session log on this computer shows a call to an editing tool of this editor in
+the same window between two saves; time match only, `lib/agentlogs.js`),
+`not_via_bridge` (no logged bridge AI call made it; not a statement that a
+person did), `unresolved` (with a reason). No "human" label. `as` merges all
+files into one project history (versioned Resolve projects). `bridgeLog:false`
+leaves out the bridge's action log; `otio:false` skips OTIO. Writes to `out`
+(default `~/.premiere-bridge/exports/declaration-<project>-<date>/`):
+`declaration.md` (about the record; AI use in the columns of Goya 2027 art.
+3.4.3, Phase / Nature (observed) / Purpose (producer) / Tool (as logged), plus
+empty rows; the Orden CLT/641/2025 declaration as two unchecked boxes and a
+signature line for the producer; what the record saw and did not see;
+integrity; AI decisions), `declaration.json` (everything, every decision,
+source files with SHA-256, record digest), `decisions.csv`,
+`otio/<sequence>.otio` (plain OTIO JSON, provenance under metadata key
+`premiere_claude_bridge`, schema `pcb.provenance/1`: timeline level project,
+sequence, counts by origin, record head hash, statement; per clip id, time,
+type, origin, reason, tool, fate, event hash) and `journal/`. Agent logs:
+tool names, times, session ids and short labels only, never prompts or code;
+read-only tools ignored. `check`: path of a `declaration.json`; re-checks the
+record digest, the journal's chain and head hash, the CSV and OTIO hashes and
+the SHA-256 of source files still on disk; returns `ok` per part. An
+integrity check, not a signature. The record is not a certificate or proof of
+authorship and makes no statement about human involvement. Local only, no
+Premiere or Resolve needed. Guide: [`declaration.md`](declaration.md).
+
 ### `pk.js journal ...`
 ```bash
 node mcp-server/pk.js journal snapshot [--dir D] [--note "..."]
@@ -321,6 +355,8 @@ node mcp-server/pk.js journal ls --project "podcast.prproj"
 node mcp-server/pk.js journal verify ["podcast.prproj"]   # exit 1 if a chain is broken
 node mcp-server/pk.js journal report --project "podcast.prproj" --md
 node mcp-server/pk.js journal cuesheet "podcast.prproj" [--seq "Main cut"] [--from 2026-11-01] [--to 2026-11-30T23:59:59Z] [--out DIR] [--full-paths]
+node mcp-server/pk.js journal declare "~/Documents/Adobe/Premiere Pro/26.0/Adobe Premiere Pro Auto-Save/podcast" [--as NAME] [--out DIR] [--agent-logs] [--no-bridge-log] [--no-otio]
+node mcp-server/pk.js journal declare --check DIR/declaration.json
 ```
 `import` groups files by project (an Auto-Save folder holds every project
 ever opened) and orders them by the time in the file name.

@@ -26,7 +26,7 @@
 // are still there, the hashes of the source files.
 
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as presolve } from "node:path";
 import { tmpdir } from "node:os";
 import * as JR from "./journal.js";
@@ -46,7 +46,7 @@ export const NOT_HUMAN = "not_via_bridge means only that no logged call through 
 // Origins in this record: the bridge's three, plus a time match with another agent's session log.
 export const ORIGIN_WORDS = {
   via_bridge_ai: "AI call through the bridge (logged, effect matched)",
-  other_agent_window: "Another AI agent called an editing tool of this editor in the same window (session log, time match only)",
+  other_agent_window: "An AI agent's session log shows a call to an editing tool of this editor in the same window (time match only)",
   not_via_bridge: "No logged bridge AI call made it (not a statement that a person did)",
   unresolved: "Cannot tell",
 };
@@ -224,9 +224,13 @@ export async function buildRecord({ project, nle, snaps, sources, out, journalDi
     agents = { read: true, from, to, sources: scan.read, calls: mine.length, byAgent: Object.fromEntries([...groupBy(mine, (c) => c.agent)].map(([k, v]) => [k, v.length])) };
     rows = rows.map((r) => {
       if (r.origin === "via_bridge_ai") return r;
-      const win = callsInWindow(scan.calls, r.from_t || r.t, r.t, nle);
+      const base = typeof r.from_t === "string" ? r.from_t : typeof r.from === "string" ? r.from : null; // journals before 0.8.5 have only "from"
+      if (!base) return r;
+      // A call to this bridge made while its action log was running is already judged by that log.
+      const logged = (c) => c.bridge && c.kind === "mcp" && bridgeLog.used && bridgeLog.trackingSince && c.t >= bridgeLog.trackingSince;
+      const win = callsInWindow(scan.calls, base, r.t, nle).filter((c) => !logged(c));
       if (!win.length) return r;
-      const window_s = Math.round((Date.parse(r.t) - Date.parse(r.from_t || r.t)) / 1000);
+      const window_s = Math.round((Date.parse(r.t) - Date.parse(base)) / 1000);
       return { ...r, bridge_origin: r.origin, bridge_reason: r.origin_reason, origin: "other_agent_window", origin_reason: "time_overlap", agent_calls: describeCalls(win), agents_in_window: [...new Set(win.map((c) => c.agent))], window_s };
     });
   }
@@ -246,9 +250,10 @@ export async function buildRecord({ project, nle, snaps, sources, out, journalDi
 
   // The record's own journal gets the origin as it stands in this sheet.
   if (rebuilt && rows.length) appendChained(join(dir, JR.ORIGIN_FILE), rows.map((r) => ({ event_id: r.id, t: r.t, origin: r.origin, origin_reason: r.origin_reason, action_ids: r.action_ids || [], attributed_at: new Date(now).toISOString(), by: "declare" })));
-  const chain = JR.verify(dir);
+  const chainDir = rebuilt ? dir : join(out, "journal"); // an existing journal is checked in the copy kept with the record
+  const chain = JR.verify(chainDir);
   let head = null;
-  try { head = JSON.parse(readFileSync(join(dir, JR.EVENTS_FILE) + ".head", "utf8")).hash || null; } catch {}
+  try { head = JSON.parse(readFileSync(join(chainDir, JR.EVENTS_FILE) + ".head", "utf8")).hash || null; } catch {}
 
   // Counts.
   const byOrigin = Object.fromEntries(DECLARE_ORIGINS.map((o) => [o, 0]));
@@ -282,7 +287,7 @@ export async function buildRecord({ project, nle, snaps, sources, out, journalDi
     schema: SCHEMA, title: TITLE, statement: STATEMENT, kind: "record",
     project, nle, generated: new Date(now).toISOString(), tool: `premiere-claude-bridge ${TOOL_VERSION}`,
     mode: rebuilt ? "rebuilt from saved states" : "existing bridge journal",
-    sources, journal: { dir, rebuilt, chain: { ok: chain.ok, events: chain.events.ok, origin: chain.origin.ok, preChain: chain.events.preChain, firstBroken: chain.events.firstBroken || chain.origin.firstBroken || null }, head },
+    sources, journal: { dir: rebuilt ? dir : join(out, "journal"), source: rebuilt ? null : dir, rebuilt, chain: { ok: chain.ok, events: chain.events.ok, origin: chain.origin.ok, preChain: chain.events.preChain, firstBroken: chain.events.firstBroken || chain.origin.firstBroken || null }, head },
     sequences, coverage: cov, bridgeLog, agents,
     counts: { decisions: rows.length, byOrigin, reasons, fateBridgeAi: fates("via_bridge_ai"), fateOtherAgent: fates("other_agent_window"), otherAgentShortWindows: otherShort },
     goya, rows, snaps, latest,
@@ -371,6 +376,7 @@ export function toMarkdown(rec, { maxRows = 200 } = {}) {
     ? "- Resolve keeps earlier states only as project backups (when they are switched on), exported .drp files or saved versions of the project: each one read is one saved state, and nothing between them is seen."
     : "- Premiere keeps only the most recent auto-saves (20 by default): older history may be gone before this record was made.");
   L.push("");
+  if (rec.unreadable?.length) { L.push(`- ${rec.unreadable.length} saved state file(s) could not be read; the stretches around them are longer than they look:`); for (const u of rec.unreadable.slice(0, 10)) L.push(`  - ${basename(u.path)}: ${u.error}`); L.push(""); }
   L.push("### Not observed at all", "");
   L.push("- Effects, colour, titles, audio levels and mixing, keyframes: the record compares clip placement only.");
   L.push("- Whether any footage, image, voice or music was generated by AI: the record sees file names, not content.");
@@ -382,8 +388,8 @@ export function toMarkdown(rec, { maxRows = 200 } = {}) {
   L.push(`- The journal built for this record is hash chained (SHA-256 per line): ${rec.journal.chain.ok ? "chain OK" : "chain BROKEN"}${rec.journal.chain.preChain ? `, ${rec.journal.chain.preChain} lines from before the chain` : ""}.`);
   L.push(`- Head hash of the journal: \`${rec.journal.head || "none"}\``);
   L.push(`- Source files: ${rec.sources.length}, each with its SHA-256 in declaration.json; digest of the list: \`${rec.sourcesDigest || "-"}\``);
-  L.push(`- Record digest (SHA-256 of declaration.json without this field): \`${rec.digest || "-"}\``);
-  L.push("- Check: `node mcp-server/pk.js journal declare --check declaration.json`. This shows whether the record, the journal or the source files changed after it was made. It is an integrity check, not a signature: whoever can rewrite every file can rewrite the hashes too. To fix the record in time, send the record digest to someone else (an email to the production, a notary) when you make it.");
+  L.push(`- Record digest (SHA-256 of the canonical JSON of declaration.json, keys sorted and no spaces, without the digest field): \`${rec.digest || "-"}\``);
+  L.push("- Check: `node mcp-server/pk.js journal declare --check declaration.json`. This shows whether this sheet, declaration.json, decisions.csv, the OTIO files or the record's journal changed after it was made, and which source files have changed since (a project file keeps changing as the editor saves; that alone does not touch the record). It is an integrity check, not a signature: whoever can rewrite every file can rewrite the hashes too. To fix the record in time, send the record digest to someone else (an email to the production, a notary) when you make it.");
   L.push("");
 
   const ai = rowsOut(rec).filter((r) => r.origin === "via_bridge_ai" || r.origin === "other_agent_window");
@@ -401,12 +407,22 @@ function jsonOf(rec) {
   return { ...rest, decisions: rows.map((r) => ({ id: r.id, t: r.t, from_t: r.from_t, sequence: r.sequence, sequenceID: r.sequenceID, kind: r.kind, track: r.track, type: r.type, name: r.name, path: r.path, start: r.start, end: r.end, inPoint: r.inPoint, outPoint: r.outPoint, origin: r.origin, origin_reason: r.origin_reason, bridge_origin: r.bridge_origin, bridge_reason: r.bridge_reason, action_ids: r.action_ids, agent_calls: r.agent_calls, tool: r.tool || undefined, fate: r.fate || undefined, hash: r.hash })) };
 }
 
+// The digest line of the sheet: hashed with "-" in place of the digest, which is known only after.
+const DIGEST_LINE = /(- Record digest [^`\n]*`)(-|[0-9a-f]{64})(`)/;
+
 export function recordDigest(obj) {
   const { digest, ...rest } = obj;
   return sha256(canonical(rest));
 }
 
 const today = (d) => new Date(d).toISOString().slice(0, 10);
+
+// A record made from a journal the bridge keeps gets a copy of its chained
+// files as they are now: the live journal grows, the record must not.
+function copyJournal(from, to) {
+  mkdirSync(to, { recursive: true });
+  for (const f of [JR.EVENTS_FILE, JR.ORIGIN_FILE]) for (const n of [f, f + ".head"]) if (existsSync(join(from, n))) copyFileSync(join(from, n), join(to, n));
+}
 
 // The whole command: sources (or a journal) in, a folder of outputs out.
 export async function declare(inputs, { out = null, as = null, agentLogs = false, useBridgeLog = true, otio = true, journal = null, agentDirs = {}, root = JR.JOURNAL_ROOT, scratch = join(tmpdir(), "pcb-declare"), now = new Date() } = {}) {
@@ -420,7 +436,7 @@ export async function declare(inputs, { out = null, as = null, agentLogs = false
     if (!srcs.length) throw new Error("declare: no Premiere projects, auto-saves, .drp files or Resolve project databases found");
     const read = [], errors = [];
     for (const s of srcs) {
-      try { read.push({ s, snap: readSnapshot(s, scratch) }); } catch (e) { errors.push({ path: s.path, error: e.message }); }
+      try { read.push({ s, snap: readSnapshot(s, scratch) }); } catch (e) { errors.push({ path: s.path, nle: s.nle, error: e.message }); }
     }
     if (!read.length) throw new Error(`declare: none of the ${srcs.length} files could be read: ${errors[0]?.error}`);
     const by = new Map();
@@ -430,7 +446,7 @@ export async function declare(inputs, { out = null, as = null, agentLogs = false
       if (!by.has(k)) by.set(k, { project, nle: x.s.nle, items: [] });
       by.get(k).items.push(x);
     }
-    groups = [...by.values()].map((g) => ({ project: g.project, nle: g.nle, items: g.items.sort((a, b) => a.snap.t.localeCompare(b.snap.t)), errors }));
+    groups = [...by.values()].map((g) => ({ project: g.project, nle: g.nle, items: g.items.sort((a, b) => a.snap.t.localeCompare(b.snap.t)), errors: errors.filter((e) => e.nle === g.nle) }));
   }
 
   // Other agents' logs are read once for every project in this run.
@@ -450,6 +466,7 @@ export async function declare(inputs, { out = null, as = null, agentLogs = false
       const st = statSync(x.s.path);
       sources.push({ path: x.s.path, nle: x.s.nle, size: st.size, mtime: st.mtime.toISOString(), state_time: x.snap.t, sha256: await fileSha256(x.s.path) });
     }
+    if (g.journalDir) copyJournal(g.journalDir, join(dir, "journal"));
     const rec = await buildRecord({ project: g.project, nle: g.nle, snaps: (g.items || []).map((x) => x.snap), sources, out: dir, journalDir: g.journalDir || null, useBridgeLog, agentLogs, agentDirs, agentScan, root, now });
     rec.sourcesDigest = sources.length ? sha256(canonical(sources.map((s) => [s.path, s.sha256]))) : null;
     if (g.errors?.length) rec.unreadable = g.errors;
@@ -469,13 +486,15 @@ export async function declare(inputs, { out = null, as = null, agentLogs = false
       }
     }
     rec.outputs = { folder: dir, markdown: join(dir, "declaration.md"), json: join(dir, "declaration.json"), csv: join(dir, "decisions.csv"), otio: otioFiles, otioNamespace: NAMESPACE };
-    rec.outputHashes = { csv: sha256(toCsv(rec)), otio: Object.fromEntries(otioFiles.map((f) => [basename(f), sha256(readFileSync(f))])) };
+    rec.digest = null;
+    const mdBody = toMarkdown(rec);
+    rec.outputHashes = { markdown: sha256(mdBody), csv: sha256(toCsv(rec)), otio: Object.fromEntries(otioFiles.map((f) => [basename(f), sha256(readFileSync(f))])) };
     const json = jsonOf(rec);
     json.digest = recordDigest(json);
     rec.digest = json.digest;
     writeFileSync(rec.outputs.csv, toCsv(rec));
     writeFileSync(rec.outputs.json, JSON.stringify(json, null, 2) + "\n");
-    writeFileSync(rec.outputs.markdown, toMarkdown(rec));
+    writeFileSync(rec.outputs.markdown, mdBody.replace(DIGEST_LINE, `$1${rec.digest}$3`));
     results.push({
       project: g.project, nle: g.nle, folder: dir, markdown: rec.outputs.markdown, json: rec.outputs.json, csv: rec.outputs.csv, otio: otioFiles.length ? { folder: join(dir, "otio"), files: otioFiles.length } : null,
       saves: rec.coverage.saves, decisions: rec.counts.decisions, byOrigin: rec.counts.byOrigin, digest: rec.digest, chainOk: rec.journal.chain.ok,
@@ -493,13 +512,15 @@ export async function checkDeclaration(file) {
   const json = JSON.parse(readFileSync(file, "utf8"));
   const dir = dirname(presolve(file));
   const res = { file, digest: { ok: recordDigest(json) === json.digest, stored: json.digest || null } };
-  const jdir = json.journal?.dir && existsSync(json.journal.dir) ? json.journal.dir : join(dir, "journal");
+  const jdir = join(dir, "journal"); // always the copy next to this file: a moved or copied record is checked against itself
   if (existsSync(jdir)) {
     const v = JR.verify(jdir);
     let head = null;
     try { head = JSON.parse(readFileSync(join(jdir, JR.EVENTS_FILE) + ".head", "utf8")).hash || null; } catch {}
     res.journal = { dir: jdir, chainOk: v.ok, firstBroken: v.events.firstBroken || v.origin.firstBroken || null, headMatches: !json.journal?.head || head === json.journal.head, head };
   } else res.journal = { dir: jdir, missing: true };
+  const md = join(dir, "declaration.md");
+  res.markdown = existsSync(md) ? { ok: sha256(readFileSync(md, "utf8").replace(DIGEST_LINE, "$1-$3")) === json.outputHashes?.markdown } : { missing: true };
   const csv = join(dir, "decisions.csv");
   res.csv = existsSync(csv) ? { ok: sha256(readFileSync(csv, "utf8")) === json.outputHashes?.csv } : { missing: true };
   res.otio = Object.entries(json.outputHashes?.otio || {}).map(([n, h]) => { const f = join(dir, "otio", n); return existsSync(f) ? { file: n, ok: sha256(readFileSync(f)) === h } : { file: n, missing: true }; });
@@ -510,8 +531,9 @@ export async function checkDeclaration(file) {
     if ((await fileSha256(s.path)) === s.sha256) src.same++; else src.changed.push(s.path);
   }
   res.sources = src;
-  res.ok = res.digest.ok && !!res.journal.chainOk && res.journal.headMatches !== false && res.csv.ok !== false && res.otio.every((o) => o.ok !== false) && !src.changed.length;
-  res.note = "An integrity check of this record: it shows changes made after it was written. It is not a signature and does not prove authorship.";
+  // A source changed since is information, not a fault of the record: a project file changes on every save.
+  res.ok = res.digest.ok && !!res.journal.chainOk && res.journal.headMatches !== false && res.markdown.ok !== false && res.csv.ok !== false && res.otio.every((o) => o.ok !== false);
+  res.note = "An integrity check of this record: it shows changes to the record made after it was written, and which source files changed since. It is not a signature and does not prove authorship.";
   return res;
 }
 

@@ -303,7 +303,8 @@ export async function typed(cmd, argv) {
         const words = [...rest];
         for (const k of ["agentLogs", "noBridgeLog", "noOtio"]) if (typeof opts[k] === "string") { words.push(opts[k]); opts[k] = true; }
         if (typeof opts.check === "string") return ops.journalDeclare({ check: path.resolve(opts.check) });
-        return ops.journalDeclare({ paths: words.map((p) => (fs.existsSync(p) ? path.resolve(p) : p)), dir: opts.dir, project: opts.project, as: opts.as, out: opts.out ? path.resolve(opts.out) : undefined,
+        for (const k of ["dir", "out", "as", "project"]) if (opts[k] === true) throw new Error(`journal declare: --${k} needs a value`);
+        return ops.journalDeclare({ paths: words.map((p) => (fs.existsSync(p) ? path.resolve(p) : p)), dir: opts.dir ? path.resolve(opts.dir) : undefined, project: opts.project, as: opts.as, out: opts.out ? path.resolve(opts.out) : undefined,
           agentLogs: !!opts.agentLogs, bridgeLog: !opts.noBridgeLog, otio: !opts.noOtio });
       }
       throw new Error("journal: snapshot | watch | import | diff | ls | report | verify | cuesheet | declare");

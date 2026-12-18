@@ -1,0 +1,206 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, appendFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+import * as D from "../lib/declare.js";
+import * as JR from "../lib/journal.js";
+import { autosaveStamp } from "../lib/prproj.js";
+import { journalDeclare } from "../lib/ops.js";
+import { NAMESPACE } from "../lib/otio.js";
+import { buildFixture } from "./fixtures/cuesheet-journal.js";
+
+// A minimal Premiere 26 project (as in prproj.test.js): b.mp4 on V1 from 1 s to 3 s.
+// bStart / bIn in ticks: the second auto-save trims b's head by half a second.
+const TICK = 254016000000;
+const xml = ({ bStart = TICK, bIn = 0 } = {}) => `<?xml version="1.0"?><PremiereData Version="3">
+<Sequence ObjectUID="seq-1" ClassID="x" Version="12"><Node/><TrackGroups Version="1">
+ <TrackGroup Version="1" Index="0"><First>228cda18-3625-4d2d-951e-348879e4ed93</First><Second ObjectRef="10"/></TrackGroup>
+ <TrackGroup Version="1" Index="1"><First>80b8e3d5-6dca-4195-aefb-cb5f407ab009</First><Second ObjectRef="20"/></TrackGroup>
+</TrackGroups><Name>Main cut</Name></Sequence>
+<VideoTrackGroup ObjectID="10" ClassID="x" Version="13"><TrackGroup Version="1"><Tracks Version="1"><Track Index="0" ObjectURef="vt-1"/></Tracks><FrameRate>10160640000</FrameRate></TrackGroup><FrameRect>0,0,1920,1080</FrameRect></VideoTrackGroup>
+<AudioTrackGroup ObjectID="20" ClassID="x" Version="13"><TrackGroup Version="1"><Tracks Version="1"></Tracks></TrackGroup></AudioTrackGroup>
+<VideoClipTrack ObjectUID="vt-1" ClassID="x" Version="1"><ClipTrack Version="2"><ClipItems Version="3"><TrackItems Version="1"><TrackItem Index="0" ObjectRef="100"/><TrackItem Index="1" ObjectRef="101"/></TrackItems></ClipItems></ClipTrack></VideoClipTrack>
+<VideoClipTrackItem ObjectID="100" ClassID="x" Version="8"><ClipTrackItem Version="8"><TrackItem Version="4"><End>${TICK}</End></TrackItem><SubClip ObjectRef="200"/></ClipTrackItem></VideoClipTrackItem>
+<VideoClipTrackItem ObjectID="101" ClassID="x" Version="8"><ClipTrackItem Version="8"><TrackItem Version="4"><Start>${bStart}</Start><End>${3 * TICK}</End></TrackItem><SubClip ObjectRef="201"/></ClipTrackItem></VideoClipTrackItem>
+<SubClip ObjectID="200" ClassID="x" Version="6"><Clip ObjectRef="300"/><Name>a.mp4</Name></SubClip>
+<SubClip ObjectID="201" ClassID="x" Version="6"><Clip ObjectRef="301"/><Name>b.mp4</Name></SubClip>
+<VideoClip ObjectID="300" ClassID="x" Version="11"><Clip Version="18"><Source ObjectRef="400"/><InPoint>${10 * TICK}</InPoint><OutPoint>${11 * TICK}</OutPoint></Clip></VideoClip>
+<VideoClip ObjectID="301" ClassID="x" Version="11"><Clip Version="18"><Source ObjectRef="401"/><InPoint>${bIn}</InPoint><OutPoint>${2 * TICK}</OutPoint></Clip></VideoClip>
+<VideoMediaSource ObjectID="400" ClassID="x" Version="2"><MediaSource Version="4"><Media ObjectURef="m-1"/></MediaSource></VideoMediaSource>
+<VideoMediaSource ObjectID="401" ClassID="x" Version="2"><MediaSource Version="4"><Media ObjectURef="m-2"/></MediaSource></VideoMediaSource>
+<Media ObjectUID="m-1" ClassID="x" Version="30"><FilePath>/Volumes/Film/a.mp4</FilePath><Title>a.mp4</Title></Media>
+<Media ObjectUID="m-2" ClassID="x" Version="30"><FilePath>/Volumes/Film/b.mp4</FilePath><Title>b.mp4</Title></Media>
+</PremiereData>`;
+
+const UUID = "7484d369-9d81-91b1-59dd-ca3fd86a2e81";
+const NAME1 = `Film--${UUID}-2026-10-26_15-09-10.prproj`, NAME2 = `Film--${UUID}-2026-10-26_15-20-00.prproj`;
+
+function setup() {
+  const base = mkdtempSync(join(tmpdir(), "declare-"));
+  const auto = join(base, "Adobe Premiere Pro Auto-Save");
+  mkdirSync(auto);
+  writeFileSync(join(auto, NAME1), gzipSync(xml()));
+  writeFileSync(join(auto, NAME2), gzipSync(xml({ bStart: 1.5 * TICK, bIn: 0.5 * TICK })));
+  writeFileSync(join(auto, "notes.txt"), "not a project");
+  const root = join(base, "journal-root"); // an empty bridge home: no logs
+  const claude = join(base, "claude"), codex = join(base, "codex");
+  mkdirSync(claude); mkdirSync(codex);
+  return { base, auto, root, claude, codex, out: join(base, "out") };
+}
+
+const mid = () => { const a = Date.parse(autosaveStamp(NAME1).t), b = Date.parse(autosaveStamp(NAME2).t); return new Date((a + b) / 2).toISOString(); };
+
+test("declare: two auto-saves give one head trim, a sheet with the Goya and ICAA blocks, csv, json, otio", async () => {
+  const s = setup();
+  try {
+    const r = await D.declare([s.auto], { out: s.out, root: s.root, agentDirs: { claudeDir: s.claude, codexDir: s.codex } });
+    assert.equal(r.kind, "record");
+    assert.equal(r.projects.length, 1);
+    const p = r.projects[0];
+    assert.equal(p.project, "Film"); assert.equal(p.saves, 2); assert.equal(p.decisions, 1);
+    assert.deepEqual(p.byOrigin, { via_bridge_ai: 0, other_agent_window: 0, not_via_bridge: 0, unresolved: 1 });
+    assert.ok(p.chainOk);
+
+    const md = readFileSync(p.markdown, "utf8");
+    assert.match(md, /Goya 2027 rules, art\. 3\.4\.3/);
+    assert.match(md, /Orden CLT\/641\/2025/);
+    assert.match(md, /no creada íntegra y exclusivamente por IA generativa/);
+    assert.match(md, /intervención humana relevante/);
+    assert.match(md, /This program makes no statement about human involvement/);
+    assert.match(md, /does not mean a person made it/);
+    assert.match(md, /What the record saw and did not see/);
+    assert.match(md, /Before the first saved state .*2 clips in 1 sequence were already there/);
+    assert.match(md, /not read \(run with --agent-logs/);
+    assert.doesNotMatch(md, /\b(certified|proves|signed journal)\b/i);
+
+    const json = JSON.parse(readFileSync(p.json, "utf8"));
+    assert.equal(json.schema, D.SCHEMA);
+    assert.equal(json.decisions.length, 1);
+    assert.equal(json.decisions[0].type, "trim_head");
+    assert.equal(json.decisions[0].origin, "unresolved");
+    assert.equal(json.decisions[0].origin_reason, "before_tracking");
+    assert.equal(json.sources.length, 2); // notes.txt is not a source
+    assert.ok(json.sources.every((x) => /^[0-9a-f]{64}$/.test(x.sha256)));
+    assert.equal(json.digest, D.recordDigest(json));
+
+    const csv = readFileSync(p.csv, "utf8").split("\r\n").filter(Boolean);
+    assert.equal(csv.length, 2);
+    assert.ok(csv[1].includes("b.mp4") && csv[1].includes("trim_head"));
+
+    const otio = readdirSync(join(p.folder, "otio"));
+    assert.deepEqual(otio, ["Main_cut.otio"]);
+    const tl = JSON.parse(readFileSync(join(p.folder, "otio", otio[0]), "utf8"));
+    assert.equal(tl.OTIO_SCHEMA, "Timeline.1");
+    const b = tl.tracks.children[0].children.find((c) => c.name === "b.mp4");
+    assert.equal(b.metadata[NAMESPACE].decisions[0].type, "trim_head");
+    assert.equal(tl.metadata[NAMESPACE].record_head_hash, json.journal.head);
+
+    // The editor's own journal root is not touched.
+    assert.equal(existsSync(s.root), false);
+  } finally { rmSync(s.base, { recursive: true, force: true }); }
+});
+
+test("declare --check: holds, then shows a changed csv, a changed journal line and a changed source", async () => {
+  const s = setup();
+  try {
+    const p = (await D.declare([s.auto], { out: s.out, root: s.root, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
+    let c = await D.checkDeclaration(p.json);
+    assert.equal(c.ok, true, JSON.stringify(c));
+    assert.equal(c.sources.same, 2);
+    assert.match(c.note, /not a signature/);
+
+    appendFileSync(p.csv, "x\r\n");
+    c = await D.checkDeclaration(p.json);
+    assert.equal(c.ok, false); assert.equal(c.csv.ok, false); assert.equal(c.digest.ok, true);
+
+    const ev = join(p.folder, "journal", JR.EVENTS_FILE);
+    writeFileSync(ev, readFileSync(ev, "utf8").replace("trim_head", "trim_tail"));
+    c = await D.checkDeclaration(p.json);
+    assert.equal(c.journal.chainOk, false);
+
+    writeFileSync(join(s.auto, NAME1), gzipSync(xml({ bStart: 2 * TICK })));
+    c = await D.checkDeclaration(p.json);
+    assert.equal(c.sources.changed.length, 1);
+
+    const j = JSON.parse(readFileSync(p.json, "utf8"));
+    j.counts.decisions = 99;
+    writeFileSync(p.json, JSON.stringify(j));
+    c = await D.checkDeclaration(p.json);
+    assert.equal(c.digest.ok, false);
+  } finally { rmSync(s.base, { recursive: true, force: true }); }
+});
+
+test("declare --agent-logs: an editing call in the window is a time match; read-only calls and other editors are not", async () => {
+  const s = setup();
+  try {
+    const t = mid();
+    const line = (name, input = {}) => JSON.stringify({ type: "assistant", timestamp: t, sessionId: "sess-claude-1", message: { content: [{ type: "tool_use", id: "x", name, input }] } });
+    mkdirSync(join(s.claude, "-proj"));
+    writeFileSync(join(s.claude, "-proj", "a.jsonl"), [line("mcp__premiere__pr_status"), line("mcp__premiere__pr_get_timeline"), line("Bash", { command: "ls" })].join("\n") + "\n");
+    // Codex drove Resolve, not Premiere, in the same minute: not counted for a Premiere project.
+    mkdirSync(join(s.codex, "2026", "10", "26"), { recursive: true });
+    writeFileSync(join(s.codex, "2026", "10", "26", "rollout-1.jsonl"), [
+      JSON.stringify({ timestamp: t, type: "session_meta", payload: { id: "codex-sess-1" } }),
+      JSON.stringify({ timestamp: t, type: "response_item", payload: { type: "function_call", name: "shell", arguments: JSON.stringify({ command: ["python3", "-c", "import DaVinciResolveScript as d"] }) } }),
+    ].join("\n") + "\n");
+    let p = (await D.declare([s.auto], { out: join(s.out, "a"), root: s.root, agentLogs: true, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
+    assert.equal(p.byOrigin.other_agent_window, 0);
+
+    appendFileSync(join(s.claude, "-proj", "a.jsonl"), line("mcp__premiere__pr_eval_jsx", { code: "secret prompt text" }) + "\n");
+    p = (await D.declare([s.auto], { out: join(s.out, "b"), root: s.root, agentLogs: true, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
+    assert.equal(p.byOrigin.other_agent_window, 1);
+    const json = JSON.parse(readFileSync(p.json, "utf8"));
+    const d = json.decisions[0];
+    assert.equal(d.origin, "other_agent_window"); assert.equal(d.origin_reason, "time_overlap");
+    assert.equal(d.bridge_origin, "unresolved");
+    assert.match(d.agent_calls[0], /^Claude Code session sess-cla: MCP premiere\.pr_eval_jsx$/);
+    assert.ok(!readFileSync(p.json, "utf8").includes("secret prompt text"));
+    const md = readFileSync(p.markdown, "utf8");
+    assert.match(md, /time match only/);
+    assert.match(md, /Claude Code \(session logs on this computer\)/);
+    assert.match(md, /1 of them in a window of an hour or less/);
+  } finally { rmSync(s.base, { recursive: true, force: true }); }
+});
+
+test("declare on an existing bridge journal keeps the recorded origin: a logged AI trim with its client and model, kept", async () => {
+  const root = mkdtempSync(join(tmpdir(), "declare-j-"));
+  try {
+    const dir = buildFixture(root);
+    const r = await journalDeclare({ paths: ["Film.prproj"], root, out: join(root, "out") });
+    const p = r.projects[0];
+    assert.equal(p.byOrigin.via_bridge_ai, 1);
+    const json = JSON.parse(readFileSync(p.json, "utf8"));
+    assert.equal(json.mode, "existing bridge journal");
+    assert.equal(json.journal.dir, dir);
+    const ai = json.decisions.find((d) => d.origin === "via_bridge_ai");
+    assert.equal(ai.fate, "kept");
+    assert.match(ai.tool, /claude-code 2\.1\.0 via premiere-claude-bridge \(MCP\); claude-opus-5-5/);
+    const md = readFileSync(p.markdown, "utf8");
+    assert.match(md, /Timeline edits made by AI tool calls: 1 head trims/);
+    assert.match(md, /AI calls through the bridge: 1 decisions; kept as made 1/);
+    assert.equal((await D.checkDeclaration(p.json)).ok, true);
+    // The bridge's journal is not rewritten by a declaration.
+    assert.equal(JR.verify(dir).ok, true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("declare: clear errors for a wrong input", async () => {
+  await assert.rejects(() => journalDeclare({ paths: ["/no/such/thing"], root: mkdtempSync(join(tmpdir(), "declare-e-")) }), /no such file or folder, and no journal named/);
+  const base = mkdtempSync(join(tmpdir(), "declare-e-"));
+  try {
+    writeFileSync(join(base, "x.txt"), "");
+    await assert.rejects(() => D.declare([join(base, "x.txt")], { out: join(base, "o") }), /not a Premiere project/);
+    await assert.rejects(() => D.declare([base], { out: join(base, "o") }), /no Premiere projects/);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("savesCoverage: saves, median interval, long stretches, what was already in the first state", () => {
+  const snap = (t, clips) => ({ t, sequences: [{ video: [{ clips: Array(clips).fill({}) }], audio: [] }] });
+  const c = D.savesCoverage([snap("2026-10-01T10:00:00.000Z", 3), snap("2026-10-01T10:10:00.000Z", 3), snap("2026-10-03T10:10:00.000Z", 4)]);
+  assert.equal(c.saves, 3); assert.equal(c.medianSecondsBetweenSaves, 172800);
+  assert.equal(c.over1h, 1); assert.equal(c.over24h, 1);
+  assert.equal(c.longest[0].seconds, 172800);
+  assert.deepEqual(c.firstState, { t: "2026-10-01T10:00:00.000Z", sequences: 1, clips: 3 });
+});

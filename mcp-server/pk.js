@@ -47,6 +47,9 @@
  *   journal diff | ls | report [--md]           decisions between snapshots; the hand report
  *   journal verify [project] [--dir D]          check the journal's hash chain (all journals if none given)
  *   journal cuesheet [project] [--seq name] [--from ISO] [--to ISO] [--out dir] [--full-paths]
+ *   journal declare <Auto-Save folder | .prproj | .drp | Project.db | project name ...> [--as name] [--out dir]
+ *                   [--agent-logs] [--no-bridge-log] [--no-otio]   the AI use record for a producer (md, json, csv, otio)
+ *   journal declare --check <declaration.json>   re-check a record: digest, journal chain, source file hashes
  *                                               AI cue sheet: CSV + printable HTML record of edit decisions and their origin
  *   share status | on | off | preview | send | doctor   help train the assistant (off unless the editor opts in; the local journal runs either way); doctor = why nothing went
  *   share exclude|include [project]             keep a project out of sharing (NDA); default: the open one
@@ -295,7 +298,15 @@ export async function typed(cmd, argv) {
         const fp = opts.fullPaths; // a flag: a word after it is the project, not its value
         return ops.journalCueSheet({ dir: opts.dir, project: opts.project || rest[0] || (typeof fp === "string" ? fp : undefined), seq: opts.seq, from: opts.from, to: opts.to, out: opts.out ? path.resolve(opts.out) : undefined, fullPaths: !!fp });
       }
-      throw new Error("journal: snapshot | watch | import | diff | ls | report | verify | cuesheet");
+      if (sub === "declare") {
+        // Flags that take no value: a word after one is a path, not its value.
+        const words = [...rest];
+        for (const k of ["agentLogs", "noBridgeLog", "noOtio"]) if (typeof opts[k] === "string") { words.push(opts[k]); opts[k] = true; }
+        if (typeof opts.check === "string") return ops.journalDeclare({ check: path.resolve(opts.check) });
+        return ops.journalDeclare({ paths: words.map((p) => (fs.existsSync(p) ? path.resolve(p) : p)), dir: opts.dir, project: opts.project, as: opts.as, out: opts.out ? path.resolve(opts.out) : undefined,
+          agentLogs: !!opts.agentLogs, bridgeLog: !opts.noBridgeLog, otio: !opts.noOtio });
+      }
+      throw new Error("journal: snapshot | watch | import | diff | ls | report | verify | cuesheet | declare");
     }
     case "share": {
       const sub = argv[0] || "status";

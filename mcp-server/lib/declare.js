@@ -28,7 +28,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve as presolve } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import * as JR from "./journal.js";
 import { snapshotFromProject } from "./prproj.js";
 import * as RS from "./drp.js";
@@ -68,6 +68,7 @@ const REASON_WORDS = {
 
 // Goya 2027 rules, art. 3.4.3: phase, nature and purpose, tool.
 const PHASE = "Editing (montaje)";
+export const STRONG_WINDOW_S = 3600; // a time match in a longer window between two saves is weak
 const AGENT_NAME = { claude_code: "Claude Code", codex: "Codex" };
 const TYPE_WORDS = {
   trim_head: "head trims", trim_tail: "tail trims", move: "moves", slip: "slips", split: "cuts (razor)", speed: "speed changes",
@@ -266,21 +267,22 @@ export async function buildRecord({ project, nle, snaps, sources, out, journalDi
 
   // Goya 3.4.3 rows: what the record saw of AI use, by tool.
   const goya = [];
+  // A time match in a window longer than an hour is weak: it stays out of this table (section 4 counts it).
+  const strong = (r) => r.origin === "via_bridge_ai" || (r.origin === "other_agent_window" && r.window_s <= STRONG_WINDOW_S);
   for (const o of ["via_bridge_ai", "other_agent_window"]) {
     const key = (r) => (o === "via_bridge_ai" ? r.tool : (r.agents_in_window || []).map((a) => AGENT_NAME[a] || a).sort().join(" + "));
-    for (const [k, rs] of groupBy(rows.filter((r) => r.origin === o), key)) {
+    for (const [k, rs] of groupBy(rows.filter((r) => r.origin === o && strong(r)), key)) {
       const times = rs.map((r) => r.t).sort();
       const labels = [...new Set(rs.flatMap((r) => (r.agent_calls || []).map((x) => x.replace(/ x\d+$/, "").replace(/^.*?session \S+: /, "").replace(/ \(from a script\)$/, ""))))].sort();
-      const short = o === "other_agent_window" ? rs.filter((r) => r.window_s <= 3600).length : null;
       const tool = o === "via_bridge_ai" ? k : `${k} (session logs on this computer): ${labels.slice(0, 8).join("; ")}${labels.length > 8 ? `; and ${labels.length - 8} more` : ""}`;
       const nature = o === "via_bridge_ai"
         ? `Timeline edits made by AI tool calls: ${typesText(rs)}; ${rs.length} decisions, ${times[0]} to ${times[times.length - 1]}`
-        : `Timeline edits saved in a window in which the AI agent called editing tools of this editor (time match only; the call may have been on another project or undone): ${typesText(rs)}; ${rs.length} decisions, ${short} of them in windows of an hour or less, ${times[0]} to ${times[times.length - 1]}`;
-      goya.push({ phase: PHASE, nature, purpose: "", tool, origin: o, decisions: rs.length, ...(short != null ? { inShortWindows: short } : {}) });
+        : `Time match, not an attributed edit: timeline changes saved within an hour of a call by this AI agent to an editing tool of this editor (the call may have been on another project or undone): ${typesText(rs)}; ${rs.length} decisions, ${times[0]} to ${times[times.length - 1]}`;
+      goya.push({ phase: PHASE, nature, purpose: "", tool, origin: o, decisions: rs.length, ...(o === "other_agent_window" ? { strength: "time match, window of an hour or less" } : {}) });
     }
   }
 
-  const otherShort = rows.filter((r) => r.origin === "other_agent_window" && r.window_s <= 3600).length;
+  const otherShort = rows.filter((r) => r.origin === "other_agent_window" && r.window_s <= STRONG_WINDOW_S).length;
   const cov = savesCoverage(snaps);
   const sequences = latest ? (latest.sequences || []).map((q) => q.name) : [];
   return {
@@ -289,7 +291,7 @@ export async function buildRecord({ project, nle, snaps, sources, out, journalDi
     mode: rebuilt ? "rebuilt from saved states" : "existing bridge journal",
     sources, journal: { dir: rebuilt ? dir : join(out, "journal"), source: rebuilt ? null : dir, rebuilt, chain: { ok: chain.ok, events: chain.events.ok, origin: chain.origin.ok, preChain: chain.events.preChain, firstBroken: chain.events.firstBroken || chain.origin.firstBroken || null }, head },
     sequences, coverage: cov, bridgeLog, agents,
-    counts: { decisions: rows.length, byOrigin, reasons, fateBridgeAi: fates("via_bridge_ai"), fateOtherAgent: fates("other_agent_window"), otherAgentShortWindows: otherShort },
+    counts: { decisions: rows.length, byOrigin, reasons, fateBridgeAi: fates("via_bridge_ai"), fateOtherAgent: fates("other_agent_window"), timeMatches: byOrigin.other_agent_window || 0, otherAgentShortWindows: otherShort, otherAgentWeak: (byOrigin.other_agent_window || 0) - otherShort },
     goya, rows, snaps, latest,
   };
 }
@@ -299,7 +301,7 @@ export async function buildRecord({ project, nle, snaps, sources, out, journalDi
 const CSV_COLUMNS = [
   ["sequence", "Sequence"], ["recordIn", "Record in"], ["recordOut", "Record out"], ["track", "Track"], ["source", "Source clip"],
   ["type", "Decision"], ["origin", "Origin"], ["originReason", "Origin reason"], ["bridgeOrigin", "Origin from bridge logs"], ["tool", "Tool (as logged)"],
-  ["fate", "Fate"], ["fromT", "Window from (UTC)"], ["t", "Window to (UTC)"], ["id", "Event id"], ["hash", "Event hash"],
+  ["fate", "Fate"], ["windowS", "Window between saves (s)"], ["fromT", "Window from (UTC)"], ["t", "Window to (UTC)"], ["id", "Event id"], ["hash", "Event hash"],
 ];
 
 function rowsOut(rec) {
@@ -313,7 +315,7 @@ function rowsOut(rec) {
       track: e.kind === "video" ? `V${Number(e.track) + 1}` : e.kind === "audio" ? `A${Number(e.track) + 1}` : "",
       source: e.path ? basename(e.path) : e.name || "", type: e.type || "", origin: e.origin, originReason: e.origin_reason || "",
       bridgeOrigin: e.bridge_origin ? `${e.bridge_origin}${e.bridge_reason ? " (" + e.bridge_reason + ")" : ""}` : "", tool: e.tool || "", fate: e.fate || "",
-      fromT: e.from_t || "", t: e.t || "", id: e.id || "", hash: e.hash || "",
+      fromT: e.from_t || "", t: e.t || "", id: e.id || "", hash: e.hash || "", windowS: e.window_s ?? null,
     };
   });
 }
@@ -337,19 +339,24 @@ export function toMarkdown(rec, { maxRows = 200 } = {}) {
   L.push(`- Sequences in the last saved state: ${rec.sequences.length ? rec.sequences.map((s) => `"${s}"`).join(", ") : "none"}.`);
   L.push(`- Edit decisions reconstructed: ${n}.`);
   L.push(`- Bridge logs: ${rec.bridgeLog.used ? `used (${rec.bridgeLog.actions} logged AI calls; logging on this computer since ${rec.bridgeLog.trackingSince || "never"})` : "not used"}.`);
-  L.push(`- Other agents' session logs: ${rec.agents.read ? `read (Claude Code ${rec.agents.sources.claude_code?.files ?? 0} files, Codex ${rec.agents.sources.codex?.files ?? 0} files; ${rec.agents.calls} possible editing calls in the period)` : "not read (run with --agent-logs to read Claude Code and Codex logs on this computer)"}.`);
+  const skippedLogs = rec.agents.read ? (rec.agents.sources.claude_code?.skippedFiles?.length ?? 0) + (rec.agents.sources.codex?.skippedFiles?.length ?? 0) : 0;
+  L.push(`- Other agents' session logs: ${rec.agents.read ? `read (Claude Code ${rec.agents.sources.claude_code?.files ?? 0} files, Codex ${rec.agents.sources.codex?.files ?? 0} files${skippedLogs ? `; ${skippedLogs} not read in full, see section 4` : ""}; ${rec.agents.calls} possible editing calls in the period)` : "not read (run with --agent-logs to read Claude Code and Codex logs on this computer)"}.`);
   L.push("");
 
   L.push("## 2. Use of AI in the edit, as recorded (Goya 2027 rules, art. 3.4.3)", "");
   L.push("Phase, nature and purpose, tool. Rows below are what the record observed. The purpose is for the producer to state. Add rows for any AI use the record cannot see (generated images, video, voice or music, script, VFX, colour, sound mix, subtitles).", "");
   L.push("| Phase | Nature (observed) | Purpose (producer) | Tool (as logged) |", "|---|---|---|---|");
   for (const g of rec.goya) L.push(`| ${mdCell(g.phase)} | ${mdCell(g.nature)} | ${mdCell(g.purpose)} | ${mdCell(g.tool)} |`);
-  if (!rec.goya.length) L.push("| Editing (montaje) | No AI edit was recorded in the saved states read (see section 4 for what was not seen) | | |");
+  if (!rec.goya.length) {
+    const un = c.byOrigin.unresolved || 0;
+    const why = un === n && n ? `Origin cannot be determined for ${un} of ${n} decisions from the logs on this computer` : `No decision was attributed to an AI call through the bridge or matched an AI agent's call within an hour`;
+    L.push(`| Editing (montaje) | ${why}; agent session logs ${rec.agents.read ? "were read" : "were not read"}${c.otherAgentWeak ? `; ${c.otherAgentWeak} weak time matches (windows over an hour) are in section 4` : ""}. See section 4 for what was not seen. | | |`);
+  } else if (c.otherAgentWeak) L.push(`| | ${c.otherAgentWeak} more decisions have only a weak time match with an AI agent (window between saves over an hour): counted in section 4, not listed here | | |`);
   for (let i = 0; i < 4; i++) L.push("|  |  |  |  |");
   L.push("");
 
   L.push("## 3. Declaration for the Spanish cultural certificate (Orden CLT/641/2025)", "");
-  L.push("The application asks the producer to declare that the work was not created wholly and exclusively by generative AI (\"no creada íntegra y exclusivamente por IA generativa\") and, where generative AI was used, that there was relevant human intervention (\"intervención humana relevante\"). Check the wording against the current form.", "");
+  L.push("The application model includes a declaration by the producer that \"la obra no ha sido creada íntegra y exclusivamente por inteligencia artificial generativa\" and, where generative AI models were used, that \"ha existido una intervención humana relevante\" (the work was not created wholly and exclusively by generative AI; there was relevant human intervention). Check the wording against the current form.", "");
   L.push("**This program makes no statement about human involvement.** The statements below are the producer's. This record can be attached as supporting material; sections 2 and 4 say what it saw and what it could not see.", "");
   L.push("- [ ] The work was not created wholly and exclusively by generative AI.");
   L.push("- [ ] Where generative AI was used, there was relevant human intervention.");
@@ -360,14 +367,15 @@ export function toMarkdown(rec, { maxRows = 200 } = {}) {
   for (const o of DECLARE_ORIGINS) L.push(`- ${ORIGIN_WORDS[o]}: **${c.byOrigin[o] || 0}** (${pct(c.byOrigin[o] || 0, n)}%)`);
   const rs = Object.entries(c.reasons).sort((a, b) => b[1] - a[1]);
   if (rs.length) { L.push("", "Why not attributed further:"); for (const [k, v] of rs) { const [o, r] = k.split(":"); L.push(`- ${o}, ${REASON_WORDS[r] || r}: ${v}`); } }
-  if (c.byOrigin.other_agent_window) L.push("", `Time matches with another agent: ${c.byOrigin.other_agent_window} decisions, ${c.otherAgentShortWindows} of them in a window of an hour or less between two saves. A match says an agent called an editing tool of this editor while the change was being made; it does not say the call made it. With saves hours or days apart, a match is weak: the call may have been on another project open at the time, or undone.`);
+  if (c.timeMatches) L.push("", `Time matches with an AI agent's session log: ${c.timeMatches} decisions, ${c.otherAgentShortWindows} strong (window between two saves of an hour or less, listed in section 2) and ${c.otherAgentWeak} weak (longer windows, not in section 2). A match says an agent called an editing tool of this editor while the change was being made; it does not say the call made it. A weak match may come from a call on another project open at the time, or one undone before the save.`);
+  if (skippedLogs) { L.push("", `Agent session logs not read in full: ${skippedLogs} file(s); calls in the parts not read are not counted:`); for (const x of [...(rec.agents.sources.claude_code?.skippedFiles || []), ...(rec.agents.sources.codex?.skippedFiles || [])].slice(0, 10)) L.push(`- ${x.file}: ${x.reason}`); }
   L.push("", `> ${NOT_HUMAN}`, "");
-  L.push("### What became of the AI decisions (in the last saved state)", "");
+  L.push("### What became of these decisions (in the last saved state)", "");
   const f1 = c.fateBridgeAi, f2 = c.fateOtherAgent;
   const fateLine = (label, f, total) => !total ? `- ${label}: none recorded.` : `- ${label}: ${total} decisions; kept as made ${f.kept}, changed later ${f.changed} (${pct(f.changed, total)}%), removed later ${f.removed} (${pct(f.removed, total)}%)${f.unknown ? `, not traceable ${f.unknown}` : ""}.`;
   L.push(fateLine("AI calls through the bridge", f1, c.byOrigin.via_bridge_ai || 0));
-  if (rec.agents.read) L.push(fateLine("Windows with another agent's editing calls", f2, c.byOrigin.other_agent_window || 0));
-  L.push("", "Changed or removed later means the clip in the last saved state differs from what the AI decision left; the record does not say who changed it.", "");
+  if (rec.agents.read) L.push(fateLine("Decisions with a time match only (not attributed)", f2, c.timeMatches));
+  L.push("", "Changed or removed later means the clip in the last saved state differs from what the decision left; the record does not say who changed it.", "");
   L.push("### Time coverage", "");
   L.push(`- The record sees the edit only at its saved states: ${cov.saves} saves${cov.medianSecondsBetweenSaves != null ? `, median ${dur(cov.medianSecondsBetweenSaves)} apart` : ""}. Edits made between two saves show up as one change at the later save, and an edit undone before the next save is not seen at all.`);
   L.push(`- Before the first saved state (${cov.firstState.t || "-"}): not observed. ${cov.firstState.clips} clips in ${cov.firstState.sequences} sequence${cov.firstState.sequences === 1 ? "" : "s"} were already there; how they got there is not in this record.`);
@@ -392,19 +400,23 @@ export function toMarkdown(rec, { maxRows = 200 } = {}) {
   L.push("- Check: `node mcp-server/pk.js journal declare --check declaration.json`. This shows whether this sheet, declaration.json, decisions.csv, the OTIO files or the record's journal changed after it was made, and which source files have changed since (a project file keeps changing as the editor saves; that alone does not touch the record). It is an integrity check, not a signature: whoever can rewrite every file can rewrite the hashes too. To fix the record in time, send the record digest to someone else (an email to the production, a notary) when you make it.");
   L.push("");
 
-  const ai = rowsOut(rec).filter((r) => r.origin === "via_bridge_ai" || r.origin === "other_agent_window");
-  L.push(`## 6. AI decisions (${ai.length}${ai.length > maxRows ? `, first ${maxRows} shown` : ""}; every decision is in decisions.csv)`, "");
-  if (ai.length) {
-    L.push("| # | Sequence | Record in | Track | Source clip | Decision | Origin | Fate | Saved at (UTC) |", "|---|---|---|---|---|---|---|---|---|");
-    ai.slice(0, maxRows).forEach((r, i) => L.push(`| ${i + 1} | ${mdCell(r.sequence)} | ${r.recordIn} | ${r.track} | ${mdCell(r.source)} | ${r.type} | ${r.origin} | ${r.fate || ""} | ${r.t} |`));
-  } else L.push("None recorded.");
+  const out = rowsOut(rec);
+  const table = (title, rows, extra) => {
+    L.push(`## ${title} (${rows.length}${rows.length > maxRows ? `, first ${maxRows} shown` : ""}; every decision is in decisions.csv)`, "");
+    if (!rows.length) { L.push("None recorded.", ""); return; }
+    L.push(`| # | Sequence | Record in | Track | Source clip | Decision | ${extra[0]} | Fate | Saved at (UTC) |`, "|---|---|---|---|---|---|---|---|---|");
+    rows.slice(0, maxRows).forEach((r, i) => L.push(`| ${i + 1} | ${mdCell(r.sequence)} | ${r.recordIn} | ${r.track} | ${mdCell(r.source)} | ${r.type} | ${extra[1](r)} | ${r.fate || ""} | ${r.t} |`));
+    L.push("");
+  };
+  table("6. Decisions made by AI calls through the bridge", out.filter((r) => r.origin === "via_bridge_ai"), ["Tool", (r) => mdCell(r.tool)]);
+  if (rec.agents.read) table("7. Decisions with a time match to an AI agent's call (not attributed)", out.filter((r) => r.origin === "other_agent_window"), ["Window", (r) => (r.windowS <= STRONG_WINDOW_S ? "strong" : "weak") + ` (${dur(r.windowS)})`]);
   L.push("", "---", `${STATEMENT}`, "");
   return L.join("\n");
 }
 
 function jsonOf(rec) {
   const { snaps, latest, rows, ...rest } = rec;
-  return { ...rest, decisions: rows.map((r) => ({ id: r.id, t: r.t, from_t: r.from_t, sequence: r.sequence, sequenceID: r.sequenceID, kind: r.kind, track: r.track, type: r.type, name: r.name, path: r.path, start: r.start, end: r.end, inPoint: r.inPoint, outPoint: r.outPoint, origin: r.origin, origin_reason: r.origin_reason, bridge_origin: r.bridge_origin, bridge_reason: r.bridge_reason, action_ids: r.action_ids, agent_calls: r.agent_calls, tool: r.tool || undefined, fate: r.fate || undefined, hash: r.hash })) };
+  return { ...rest, decisions: rows.map((r) => ({ id: r.id, t: r.t, from_t: r.from_t, sequence: r.sequence, sequenceID: r.sequenceID, kind: r.kind, track: r.track, type: r.type, name: r.name, path: r.path, start: r.start, end: r.end, inPoint: r.inPoint, outPoint: r.outPoint, origin: r.origin, origin_reason: r.origin_reason, bridge_origin: r.bridge_origin, bridge_reason: r.bridge_reason, action_ids: r.action_ids, agent_calls: r.agent_calls, window_s: r.window_s, tool: r.tool || undefined, fate: r.fate || undefined, hash: r.hash })) };
 }
 
 // The digest line of the sheet: hashed with "-" in place of the digest, which is known only after.
@@ -416,6 +428,16 @@ export function recordDigest(obj) {
 }
 
 const today = (d) => new Date(d).toISOString().slice(0, 10);
+
+// Every string that names a place in this user's home gets "~" instead of the home folder.
+export function stripHome(v, home = homedir()) {
+  if (!home || home === "/") return v;
+  if (typeof v === "string") return v.split(home + "/").join("~/").replace(new RegExp("^" + home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "~");
+  if (Array.isArray(v)) return v.map((x) => stripHome(x, home));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripHome(x, home)]));
+  return v;
+}
+const expandHome = (p) => (typeof p === "string" && p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
 
 // A record made from a journal the bridge keeps gets a copy of its chained
 // files as they are now: the live journal grows, the record must not.
@@ -468,7 +490,7 @@ export async function declare(inputs, { out = null, as = null, agentLogs = false
     }
     if (g.journalDir) copyJournal(g.journalDir, join(dir, "journal"));
     const rec = await buildRecord({ project: g.project, nle: g.nle, snaps: (g.items || []).map((x) => x.snap), sources, out: dir, journalDir: g.journalDir || null, useBridgeLog, agentLogs, agentDirs, agentScan, root, now });
-    rec.sourcesDigest = sources.length ? sha256(canonical(sources.map((s) => [s.path, s.sha256]))) : null;
+    rec.sourcesDigest = sources.length ? sha256(canonical(sources.map((s) => [stripHome(s.path), s.sha256]))) : null;
     if (g.errors?.length) rec.unreadable = g.errors;
 
     // OTIO of each sequence as it stands in the last saved state.
@@ -489,7 +511,8 @@ export async function declare(inputs, { out = null, as = null, agentLogs = false
     rec.digest = null;
     const mdBody = toMarkdown(rec);
     rec.outputHashes = { markdown: sha256(mdBody), csv: sha256(toCsv(rec)), otio: Object.fromEntries(otioFiles.map((f) => [basename(f), sha256(readFileSync(f))])) };
-    const json = jsonOf(rec);
+    // declaration.json is meant to be handed on: no absolute paths into this user's home.
+    const json = stripHome({ ...jsonOf(rec), outputs: { markdown: "declaration.md", json: "declaration.json", csv: "decisions.csv", otio: otioFiles.map((f) => "otio/" + basename(f)), otioNamespace: NAMESPACE }, journal: { ...rec.journal, dir: "journal" } });
     json.digest = recordDigest(json);
     rec.digest = json.digest;
     writeFileSync(rec.outputs.csv, toCsv(rec));
@@ -526,13 +549,15 @@ export async function checkDeclaration(file) {
   res.otio = Object.entries(json.outputHashes?.otio || {}).map(([n, h]) => { const f = join(dir, "otio", n); return existsSync(f) ? { file: n, ok: sha256(readFileSync(f)) === h } : { file: n, missing: true }; });
   const src = { checked: 0, same: 0, changed: [], missing: 0 };
   for (const s of json.sources || []) {
-    if (!existsSync(s.path)) { src.missing++; continue; }
+    const sp = expandHome(s.path);
+    if (!existsSync(sp)) { src.missing++; continue; }
     src.checked++;
-    if ((await fileSha256(s.path)) === s.sha256) src.same++; else src.changed.push(s.path);
+    if ((await fileSha256(sp)) === s.sha256) src.same++; else src.changed.push(s.path);
   }
   res.sources = src;
   // A source changed since is information, not a fault of the record: a project file changes on every save.
-  res.ok = res.digest.ok && !!res.journal.chainOk && res.journal.headMatches !== false && res.markdown.ok !== false && res.csv.ok !== false && res.otio.every((o) => o.ok !== false);
+  // A missing output is a fault: deleting the sheet or a file it lists must not pass.
+  res.ok = res.digest.ok && !!res.journal.chainOk && res.journal.headMatches !== false && res.markdown.ok === true && res.csv.ok === true && res.otio.every((o) => o.ok === true);
   res.note = "An integrity check of this record: it shows changes to the record made after it was written, and which source files changed since. It is not a signature and does not prove authorship.";
   return res;
 }

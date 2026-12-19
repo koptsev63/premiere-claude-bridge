@@ -331,7 +331,7 @@ leaves out the bridge's action log; `otio:false` skips OTIO. Writes to `out`
 3.4.3, Phase / Nature (observed) / Purpose (producer) / Tool (as logged), plus
 empty rows; the Orden CLT/641/2025 declaration as two unchecked boxes and a
 signature line for the producer; what the record saw and did not see;
-integrity; AI decisions), `declaration.json` (everything, every decision,
+integrity; decisions made by AI calls through the bridge; with agent logs, time-matched decisions, not attributed), `declaration.json` (everything, every decision,
 source files with SHA-256, record digest), `decisions.csv`,
 `otio/<sequence>.otio` (plain OTIO JSON, provenance under metadata key
 `premiere_claude_bridge`, schema `pcb.provenance/1`: timeline level project,

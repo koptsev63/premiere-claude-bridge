@@ -102,3 +102,22 @@ test("otio: clips, gaps, source ranges, file urls and provenance in the bridge's
   assert.match(tl.metadata[O.NAMESPACE].statement, /not a proof of authorship/);
   assert.doesNotThrow(() => JSON.parse(O.toOtio(tl)));
 });
+
+test("eachLine streams a file in chunks, line by line, and passes over a line too long to hold", () => {
+  const dir = mkdtempSync(join(tmpdir(), "eachline-"));
+  try {
+    const f = join(dir, "a.jsonl");
+    const long = "x".repeat(5000);
+    writeFileSync(f, ["one", "two", long, "three", "", "four"].join("\n")); // no newline at the end
+    const seen = [];
+    const n = A.eachLine(f, (l) => seen.push(l), { chunk: 64, maxLine: 1000 });
+    assert.equal(n, 1);
+    assert.deepEqual(seen, ["one", "two", "three", "", "four"]);
+    // Chunks that cut a multibyte character in two still give whole lines.
+    writeFileSync(f, "монтаж\nмонтаж\n".repeat(50));
+    const ru = [];
+    assert.equal(A.eachLine(f, (l) => ru.push(l), { chunk: 7 }), 0);
+    assert.equal(ru.length, 100); assert.ok(ru.every((l) => l === "монтаж"));
+    assert.equal(A.eachLine(join(dir, "none.jsonl"), () => {}), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

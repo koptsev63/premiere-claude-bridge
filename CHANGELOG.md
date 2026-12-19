@@ -23,13 +23,22 @@ from its saved states. The assistant editor stays as it was.
   (Phase, Nature (observed), Purpose (producer), Tool (as logged)) with empty
   rows for AI use the record cannot see; 3 Declaration for the Spanish
   cultural certificate (Orden CLT/641/2025): two unchecked boxes and a
-  signature line for the producer, with the sentence "This program makes no
+  signature line for the producer, quoting the Orden's wording ("no ha sido
+  creada íntegra y exclusivamente por inteligencia artificial generativa",
+  "intervención humana relevante"), with the sentence "This program makes no
   statement about human involvement"; 4 What the record saw and did not see:
-  counts by origin and reasons, what became of AI decisions (kept, changed
-  later, removed later), time coverage between saves, what was already in
-  the first saved state, things never observed (effects, colour, audio mix,
-  whether footage was AI-generated, AI tools that keep no log on this
-  computer, who sat at the keyboard); 5 Integrity; 6 AI decisions.
+  counts by origin and reasons, time matches split into strong (window
+  between saves of an hour or less) and weak, what became of the decisions
+  made by AI calls through the bridge and of time-matched ones (kept,
+  changed later, removed later), time coverage between saves, what was
+  already in the first saved state, agent log files not read in full, things
+  never observed (effects, colour, audio mix, whether footage was
+  AI-generated, AI tools that keep no log on this computer, who sat at the
+  keyboard); 5 Integrity; 6 Decisions made by AI calls through the bridge;
+  7 (with `--agent-logs`) Decisions with a time match to an AI agent's call,
+  not attributed. When no decision has an AI origin or a strong time match,
+  the Goya table says "Origin cannot be determined for N of N decisions"
+  (when that is so) and whether agent logs were read.
   Also `declaration.json` (everything, every decision, source files with
   SHA-256, record digest), `decisions.csv` and `journal/`.
 - Origin `other_agent_window` (`lib/agentlogs.js`), only with
@@ -42,6 +51,10 @@ from its saved states. The assistant editor stays as it was.
   `osascript` to Premiere; read-only tools (`get_*`, `list_*`, `status`,
   `ping` and the like) are ignored. Kept: agent, session id, time, tool name
   and a short label; never prompts, code or command text. Local only.
+  Only strong time matches (window of an hour or less) go into the Goya
+  table, and there as "Time match, not an attributed edit"; weak ones are
+  counted in section 4. Logs are read as a stream, so no file is skipped for
+  its size; a line over 64 MB is passed over and the sheet says so.
 - OpenTimelineIO export (`lib/otio.js`): one `.otio` per sequence, plain OTIO
   JSON (Timeline.1, Stack.1, Track.1, Clip.2, Gap.1, ExternalReference.1).
   Provenance under metadata key `premiere_claude_bridge`, schema
@@ -55,6 +68,9 @@ from its saved states. The assistant editor stays as it was.
   source file still on disk. An integrity check, not a signature: whoever can
   rewrite every file can rewrite the hashes. The sheet advises sending the
   record digest to someone else (production email, notary) when it is made.
+  A missing sheet, CSV or OTIO file fails the check.
+- `declaration.json` keeps paths relative to the record (`journal`,
+  `otio/...`) and writes paths under the home folder as `~/...`.
 - Docs: `docs/declaration.md` (user guide), `docs/ONE-PAGER.md`.
 
 ### Changed
@@ -66,6 +82,10 @@ from its saved states. The assistant editor stays as it was.
   "human" label.
 - `pr_journal_declare` is not counted as a timeline tool in the bridge's AI
   action log.
+- Version 1.0.0 in `package.json` and the `.mcpb` manifest.
+- DATA.md: a paragraph on reading Claude Code and Codex session logs for the
+  record (switched on by `--agent-logs` or `agentLogs`, so an AI agent can
+  switch it on too; local only; what goes into the record).
 
 Checked on the director's own teaser project (Premiere 26): 20 auto-saves
 from 9 Sep to 6 Oct 2026, 29 sequences, 847 decisions in about 7 s; with
@@ -73,7 +93,7 @@ agent logs, 373 of them in windows where a Claude Code session called
 editing tools (time match only). A whole Auto-Save folder of 107 auto-saves
 of 18 projects read in about 50 s including 18 GB of agent logs. Resolve 21:
 five saved versions of one episode project merged with `--as`, 4 decisions.
-260 JavaScript tests pass, Python core tests pass.
+267 JavaScript tests pass, Python core tests pass.
 
 ## [0.9.0] - Unreleased
 

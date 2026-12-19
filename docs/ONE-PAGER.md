@@ -10,7 +10,7 @@ premiere-claude-bridge reads the saved states of a film's edit in Adobe Premiere
 
 - every edit decision it can reconstruct from save to save (trims, moves, cuts, clips placed and removed);
 - the origin of each decision, as far as the logs on that computer allow: a logged AI call through the bridge, a time match with a Claude Code or Codex session log, no logged bridge AI call, or cannot tell (with the reason);
-- what became of AI decisions by the final save: kept, changed later or removed later;
+- what became of the decisions made by AI calls through the bridge by the final save: kept, changed later or removed later;
 - what the record did not see: time between saves, what was already in the first save, effects and colour, generated media, AI tools that keep no log on the computer.
 
 It works on a film that is already edited. Nothing has to be installed from day one. There is no "human" label: statements about human involvement are left to the producer to sign. The output is a sheet for the producer (with the fields of the Goya 2027 rules and the Spanish cultural certificate declaration), JSON, CSV, OpenTimelineIO files with provenance in metadata, and a hash-chained journal with an integrity check. It is a record, not a certificate and not a signature.
@@ -22,7 +22,7 @@ It works on a film that is already edited. Nothing has to be installed from day 
 - A whole Auto-Save folder: 107 auto-saves of 18 projects in about 50 seconds, including 18 GB of agent logs.
 - DaVinci Resolve 21: five saved versions of one episode project merged into one history (4 decisions).
 - 119 OpenTimelineIO files with 13,238 clips read back by opentimelineio 0.18.1.
-- 260 JavaScript tests and the Python core tests pass.
+- 267 JavaScript tests and the Python core tests pass.
 
 ## Who it is for
 

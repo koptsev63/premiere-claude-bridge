@@ -23,7 +23,7 @@
 //
 // Local only, read only when asked (pk.js journal declare --agent-logs).
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import { NOT_TIMELINE_TOOLS, TRACKED_TOOLS } from "./aiactions.js";
@@ -106,75 +106,95 @@ function walk(dir, depth, out = []) {
 
 const inPeriod = (ms, fromMs, toMs) => !Number.isNaN(ms) && (fromMs == null || ms >= fromMs) && (toMs == null || ms <= toMs);
 
-function readLines(file, maxBytes) {
+// Lines of a file read in chunks, so a log of any size is read without loading it whole.
+// A single line longer than `maxLine` is passed over (counted), never cut and parsed.
+// Returns null when the file cannot be opened, else the number of over-long lines.
+export function eachLine(file, fn, { chunk = 4 * 1024 ** 2, maxLine = 64 * 1024 ** 2 } = {}) {
+  let fd;
+  try { fd = openSync(file, "r"); } catch { return null; }
+  const buf = Buffer.alloc(chunk);
+  let rest = Buffer.alloc(0), long = 0, skipping = false;
   try {
-    const st = statSync(file);
-    if (st.size > maxBytes) return null;
-    return readFileSync(file, "utf8").split("\n");
-  } catch { return null; }
+    for (;;) {
+      const n = readSync(fd, buf, 0, chunk, null);
+      if (n <= 0) break;
+      let data = Buffer.concat([rest, buf.subarray(0, n)]), start = 0, i;
+      while ((i = data.indexOf(10, start)) !== -1) {
+        if (!skipping) fn(data.toString("utf8", start, i));
+        skipping = false;
+        start = i + 1;
+      }
+      rest = data.subarray(start);
+      if (rest.length > maxLine) { if (!skipping) long++; skipping = true; rest = Buffer.alloc(0); }
+    }
+    if (rest.length && !skipping) fn(rest.toString("utf8"));
+  } finally { closeSync(fd); }
+  return long;
 }
 
-function claudeCalls(file, fromMs, toMs, stats, maxBytes) {
-  const lines = readLines(file, maxBytes);
-  if (!lines) { stats.skipped++; return []; }
+function readEach(file, stats, fn) {
+  const long = eachLine(file, fn);
+  if (long == null) { stats.skipped++; stats.skippedFiles.push({ file: basename(file), reason: "could not be opened" }); return false; }
+  if (long) { stats.longLines += long; stats.skippedFiles.push({ file: basename(file), reason: `${long} line(s) over 64 MB passed over` }); }
   stats.files++;
+  return true;
+}
+
+function claudeCalls(file, fromMs, toMs, stats) {
   const out = [];
-  for (const line of lines) {
-    if (!line || !line.includes('"tool_use"')) continue;
+  readEach(file, stats, (line) => {
+    if (!line || !line.includes('"tool_use"')) return;
     let d;
-    try { d = JSON.parse(line); } catch { stats.badLines++; continue; }
-    if (d.type !== "assistant") continue;
+    try { d = JSON.parse(line); } catch { stats.badLines++; return; }
+    if (d.type !== "assistant") return;
     const ms = Date.parse(d.timestamp);
-    if (!inPeriod(ms, fromMs, toMs)) continue;
+    if (!inPeriod(ms, fromMs, toMs)) return;
     for (const c of d.message?.content || []) {
       if (!c || c.type !== "tool_use") continue;
       const text = typeof c.input?.command === "string" ? c.input.command : typeof c.input?.code === "string" ? c.input.code : "";
       const k = classifyCall({ name: c.name, text });
       if (k) out.push({ agent: "claude_code", session: d.sessionId || basename(file, ".jsonl"), t: new Date(ms).toISOString(), ...k });
     }
-  }
+  });
   return out;
 }
 
-function codexCalls(file, fromMs, toMs, stats, maxBytes) {
-  const lines = readLines(file, maxBytes);
-  if (!lines) { stats.skipped++; return []; }
-  stats.files++;
+function codexCalls(file, fromMs, toMs, stats) {
   let session = basename(file, ".jsonl").replace(/^rollout-[\dT-]+-/, "");
   const out = [];
-  for (const line of lines) {
-    if (!line) continue;
-    if (line.includes('"session_meta"')) { try { const d = JSON.parse(line); session = d.payload?.id || d.payload?.session_id || session; } catch {} continue; }
-    if (!/"(function_call|custom_tool_call|local_shell_call|mcp_tool_call)"/.test(line)) continue;
+  readEach(file, stats, (line) => {
+    if (!line) return;
+    if (line.includes('"session_meta"')) { try { const d = JSON.parse(line); session = d.payload?.id || d.payload?.session_id || session; } catch {} return; }
+    if (!/"(function_call|custom_tool_call|local_shell_call|mcp_tool_call)"/.test(line)) return;
     let d;
-    try { d = JSON.parse(line); } catch { stats.badLines++; continue; }
+    try { d = JSON.parse(line); } catch { stats.badLines++; return; }
     const p = d.payload || {};
-    if (!["function_call", "custom_tool_call", "local_shell_call", "mcp_tool_call"].includes(p.type)) continue;
+    if (!["function_call", "custom_tool_call", "local_shell_call", "mcp_tool_call"].includes(p.type)) return;
     const ms = Date.parse(d.timestamp);
-    if (!inPeriod(ms, fromMs, toMs)) continue;
+    if (!inPeriod(ms, fromMs, toMs)) return;
     const args = typeof p.arguments === "string" ? p.arguments : typeof p.input === "string" ? p.input : JSON.stringify(p.action || p.arguments || p.input || "");
     const name = p.name || p.invocation?.tool || (p.type === "local_shell_call" ? "shell" : "");
     const k = classifyCall({ name, namespace: p.namespace || p.invocation?.server || null, text: args });
     if (k) out.push({ agent: "codex", session, t: new Date(ms).toISOString(), ...k });
-  }
+  });
   return out;
 }
 
 // Every possible editing call in [from, to] (ISO times; null = open).
 // Files last changed before `from` are not opened.
-export function scanAgentLogs({ from = null, to = null, claudeDir = CLAUDE_PROJECTS, codexDir = CODEX_SESSIONS, slackMs = 3600e3, maxBytes = 200 * 1024 ** 2 } = {}) {
+export function scanAgentLogs({ from = null, to = null, claudeDir = CLAUDE_PROJECTS, codexDir = CODEX_SESSIONS, slackMs = 3600e3 } = {}) {
   const fromMs = from ? Date.parse(from) - slackMs : null, toMs = to ? Date.parse(to) + slackMs : null;
   const read = {};
   const calls = [];
   for (const [agent, dir, depth, fn] of [["claude_code", claudeDir, 3, claudeCalls], ["codex", codexDir, 4, codexCalls]]) {
-    const stats = { dir, exists: !!dir && existsSync(dir), files: 0, skipped: 0, badLines: 0, calls: 0 };
+    const stats = { dir, exists: !!dir && existsSync(dir), files: 0, skipped: 0, longLines: 0, skippedFiles: [], badLines: 0, calls: 0 };
     read[agent] = stats;
     if (!stats.exists) continue;
     for (const f of walk(dir, depth)) {
       let mt = 0;
       try { mt = statSync(f).mtimeMs; } catch { continue; }
       if (fromMs != null && mt < fromMs) continue;
-      const got = fn(f, fromMs, toMs, stats, maxBytes);
+      const got = fn(f, fromMs, toMs, stats);
       stats.calls += got.length;
       calls.push(...got);
     }

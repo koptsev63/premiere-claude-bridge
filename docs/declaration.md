@@ -65,10 +65,13 @@ Sections of `declaration.md`:
 
 1. **About this record.** When and how it was built, how many saved states were read and over what period, the sequences, the number of decisions, whether the bridge's logs and other agents' logs were used.
 2. **Use of AI in the edit, as recorded.** The columns of Goya 2027 art. 3.4.3: Phase, Nature (observed), Purpose (producer), Tool (as logged). The rows are what the record observed. Empty rows follow for AI use the record cannot see: generated images, video, voice or music, script, VFX, colour, sound mix, subtitles.
-3. **Declaration for the Spanish cultural certificate (Orden CLT/641/2025).** Two unchecked boxes and a signature line for the producer, with the sentence "This program makes no statement about human involvement."
-4. **What the record saw and did not see.** Counts by origin and the reasons, what became of AI decisions by the last saved state (kept, changed later, removed later), time coverage between saves, what was already in the first saved state, and what was never observed.
+3. **Declaration for the Spanish cultural certificate (Orden CLT/641/2025).** The Orden's wording quoted in Spanish, two unchecked boxes and a signature line for the producer, with the sentence "This program makes no statement about human involvement."
+4. **What the record saw and did not see.** Counts by origin and the reasons, time matches split into strong and weak, what became of the decisions made by AI calls through the bridge and of the time-matched ones by the last saved state (kept, changed later, removed later), time coverage between saves, what was already in the first saved state, agent log files not read in full, and what was never observed.
 5. **Integrity.** The journal's chain result and head hash, the digest of the source file list, the record digest, and how to check them.
-6. **AI decisions.** A table of the decisions with an AI origin (the first 200; all of them are in `decisions.csv`).
+6. **Decisions made by AI calls through the bridge.** A table of them (the first 200; all decisions are in `decisions.csv`).
+7. **Decisions with a time match to an AI agent's call (not attributed).** Only with `--agent-logs`: the time-matched decisions, each with its window marked strong (an hour or less between the two saves) or weak (longer).
+
+In section 2 only strong time matches get a row, worded "Time match, not an attributed edit". Weak ones are counted in section 4: with saves hours apart, an agent call in the window says little. When nothing has an AI origin or a strong match, the row says how many decisions could not be attributed (for example "Origin cannot be determined for 847 of 847 decisions") and whether agent logs were read.
 
 ## The four origins
 

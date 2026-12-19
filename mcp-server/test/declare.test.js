@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, appendFileSync, existsSync, cpSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, appendFileSync, existsSync, cpSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -10,6 +10,7 @@ import { autosaveStamp } from "../lib/prproj.js";
 import { journalDeclare } from "../lib/ops.js";
 import { NAMESPACE } from "../lib/otio.js";
 import { buildFixture } from "./fixtures/cuesheet-journal.js";
+import { SQL, drp, projectDb } from "./fixtures/resolve.js";
 
 // A minimal Premiere 26 project (as in prproj.test.js): b.mp4 on V1 from 1 s to 3 s.
 // bStart / bIn in ticks: the second auto-save trims b's head by half a second.
@@ -66,7 +67,7 @@ test("declare: two auto-saves give one head trim, a sheet with the Goya and ICAA
     const md = readFileSync(p.markdown, "utf8");
     assert.match(md, /Goya 2027 rules, art\. 3\.4\.3/);
     assert.match(md, /Orden CLT\/641\/2025/);
-    assert.match(md, /no creada íntegra y exclusivamente por IA generativa/);
+    assert.match(md, /no ha sido creada íntegra y exclusivamente por inteligencia artificial generativa/);
     assert.match(md, /intervención humana relevante/);
     assert.match(md, /This program makes no statement about human involvement/);
     assert.match(md, /does not mean a person made it/);
@@ -177,7 +178,8 @@ test("declare --agent-logs: an editing call in the window is a time match; read-
     const md = readFileSync(p.markdown, "utf8");
     assert.match(md, /time match only/);
     assert.match(md, /Claude Code \(session logs on this computer\)/);
-    assert.match(md, /1 of them in a window of an hour or less/);
+    assert.match(md, /1 strong \(window between two saves of an hour or less/);
+    assert.match(md, /Time match, not an attributed edit/);
   } finally { rmSync(s.base, { recursive: true, force: true }); }
 });
 
@@ -191,7 +193,7 @@ test("declare on an existing bridge journal keeps the recorded origin: a logged 
     const json = JSON.parse(readFileSync(p.json, "utf8"));
     assert.equal(json.mode, "existing bridge journal");
     assert.equal(json.journal.source, dir);
-    assert.equal(json.journal.dir, join(p.folder, "journal")); // a copy kept with the record
+    assert.equal(json.journal.dir, "journal"); // a copy kept with the record, relative to it
     const ai = json.decisions.find((d) => d.origin === "via_bridge_ai");
     assert.equal(ai.fate, "kept");
     assert.match(ai.tool, /claude-code 2\.1\.0 via premiere-claude-bridge \(MCP\); claude-opus-5-5/);
@@ -242,4 +244,115 @@ test("declare --agent-logs: a bridge call already judged by the bridge's own log
     p = (await D.declare([s.auto], { out: join(s.out, "b"), root: s.root, agentLogs: true, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
     assert.equal(p.byOrigin.other_agent_window, 1);
   } finally { rmSync(s.base, { recursive: true, force: true }); }
+});
+
+test("declare without --agent-logs reads no agent logs, even with a matching call on disk", async () => {
+  const s = setup();
+  try {
+    mkdirSync(join(s.claude, "-proj"));
+    writeFileSync(join(s.claude, "-proj", "a.jsonl"), JSON.stringify({ type: "assistant", timestamp: mid(), sessionId: "s", message: { content: [{ type: "tool_use", name: "mcp__premiere__pr_eval_jsx", input: {} }] } }) + "\n");
+    const p = (await D.declare([s.auto], { out: s.out, root: s.root, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
+    assert.equal(p.byOrigin.other_agent_window, 0);
+    const json = JSON.parse(readFileSync(p.json, "utf8"));
+    assert.equal(json.agents.read, false);
+    assert.equal(json.decisions[0].origin, "unresolved");
+    const md = readFileSync(p.markdown, "utf8");
+    assert.match(md, /Origin cannot be determined for 1 of 1 decisions/);
+    assert.match(md, /agent session logs were not read/);
+    assert.doesNotMatch(md, /No AI edit was recorded/);
+  } finally { rmSync(s.base, { recursive: true, force: true }); }
+});
+
+test("declare --check: a deleted sheet, csv or OTIO file is a failure", async () => {
+  const s = setup();
+  try {
+    const p = (await D.declare([s.auto], { out: s.out, root: s.root, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
+    assert.equal((await D.checkDeclaration(p.json)).ok, true);
+    const otio = join(p.folder, "otio", "Main_cut.otio");
+    for (const f of [p.markdown, p.csv, otio]) {
+      const keep = readFileSync(f);
+      rmSync(f);
+      const c = await D.checkDeclaration(p.json);
+      assert.equal(c.ok, false, `${f} deleted`);
+      writeFileSync(f, keep);
+      assert.equal((await D.checkDeclaration(p.json)).ok, true);
+    }
+  } finally { rmSync(s.base, { recursive: true, force: true }); }
+});
+
+test("declare --agent-logs: a match in a window over an hour is weak and stays out of the Goya table", async () => {
+  const s = setup();
+  try {
+    // The second save is two hours after the first: the window is long.
+    rmSync(join(s.auto, NAME2));
+    const late = `Film--${UUID}-2026-10-26_17-20-00.prproj`;
+    writeFileSync(join(s.auto, late), gzipSync(xml({ bStart: 1.5 * TICK, bIn: 0.5 * TICK })));
+    const t = new Date(Date.parse(autosaveStamp(NAME1).t) + 3600e3).toISOString();
+    mkdirSync(join(s.claude, "-proj"));
+    writeFileSync(join(s.claude, "-proj", "a.jsonl"), JSON.stringify({ type: "assistant", timestamp: t, sessionId: "s", message: { content: [{ type: "tool_use", name: "mcp__premiere__pr_eval_jsx", input: {} }] } }) + "\n");
+    const p = (await D.declare([s.auto], { out: s.out, root: s.root, agentLogs: true, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
+    assert.equal(p.byOrigin.other_agent_window, 1);
+    const json = JSON.parse(readFileSync(p.json, "utf8"));
+    assert.equal(json.counts.otherAgentWeak, 1);
+    assert.ok(json.decisions[0].window_s > D.STRONG_WINDOW_S);
+    const md = readFileSync(p.markdown, "utf8");
+    const goya = md.split("## 3.")[0].split("## 2.")[1];
+    assert.doesNotMatch(goya, /Time match, not an attributed edit/);
+    assert.match(goya, /1 weak time matches \(windows over an hour\) are in section 4/);
+    assert.match(md, /0 strong .* and 1 weak/);
+    assert.match(md, /\| weak \(2\.2 h\)/);
+  } finally { rmSync(s.base, { recursive: true, force: true }); }
+});
+
+test("declare.json carries no home folder paths: stripHome maps them to ~", () => {
+  const home = "/Users/someone";
+  const v = D.stripHome({ a: `${home}/Movies/Film.prproj`, b: [home, `x ${home}/y and ${home}/z`], c: "/Users/someoneelse/f", n: 3 }, home);
+  assert.deepEqual(v, { a: "~/Movies/Film.prproj", b: ["~", "x ~/y and ~/z"], c: "/Users/someoneelse/f", n: 3 });
+});
+
+const at = (f, iso) => utimesSync(f, new Date(iso), new Date(iso));
+
+test("declare on Resolve .drp exports: two saved states give one head trim, Resolve wording, check holds", async () => {
+  const base = mkdtempSync(join(tmpdir(), "declare-drp-"));
+  try {
+    const dir = join(base, "exports"); mkdirSync(dir);
+    const a = join(dir, "Promo v1.drp"), b = join(dir, "Promo v2.drp");
+    writeFileSync(a, drp()); at(a, "2026-11-15T10:00:00Z");
+    writeFileSync(b, drp({ trim: 6 })); at(b, "2026-11-15T10:20:00Z");
+    const r = await D.declare([dir], { out: join(base, "out"), root: join(base, "root") });
+    assert.equal(r.projects.length, 1);
+    const p = r.projects[0];
+    assert.equal(p.project, "Клиент Промо"); assert.equal(p.saves, 2);
+    const json = JSON.parse(readFileSync(p.json, "utf8"));
+    assert.equal(json.nle, "resolve");
+    assert.ok(json.decisions.length >= 1);
+    assert.ok(json.decisions.some((d) => d.type === "trim_head" && /B002_crowd/.test(JSON.stringify(d))), JSON.stringify(json.decisions));
+    assert.ok(json.decisions.every((d) => d.origin === "unresolved"));
+    const md = readFileSync(p.markdown, "utf8");
+    assert.match(md, /\(DaVinci Resolve\)/);
+    assert.match(md, /Resolve keeps earlier states only as project backups/);
+    assert.ok(readdirSync(join(p.folder, "otio")).length >= 1);
+    assert.equal((await D.checkDeclaration(p.json)).ok, true);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("declare on a Resolve Project.db and its backup: one project, one head trim", { skip: !SQL && "this Node has no node:sqlite" }, async () => {
+  const base = mkdtempSync(join(tmpdir(), "declare-rdb-"));
+  try {
+    const lib = join(base, "Projects", "Клиент Промо"); mkdirSync(lib, { recursive: true });
+    const live = join(lib, "Project.db");
+    projectDb(live, { trim: 6 }); at(live, "2026-11-15T11:00:00Z");
+    const bdir = join(base, "Backups"); mkdirSync(bdir);
+    const old = join(bdir, "Project.db.2026-11-15_1030");
+    projectDb(old); at(old, "2026-11-15T10:30:00Z");
+    const r = await D.declare([live, old], { out: join(base, "out"), root: join(base, "root") });
+    assert.equal(r.projects.length, 1);
+    const p = r.projects[0];
+    assert.equal(p.project, "Клиент Промо"); assert.equal(p.saves, 2);
+    const json = JSON.parse(readFileSync(p.json, "utf8"));
+    assert.equal(json.nle, "resolve");
+    assert.equal(json.decisions.length, 1, JSON.stringify(json.decisions));
+    assert.equal(json.decisions[0].type, "trim_head");
+    assert.equal((await D.checkDeclaration(p.json)).ok, true);
+  } finally { rmSync(base, { recursive: true, force: true }); }
 });

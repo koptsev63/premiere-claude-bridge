@@ -680,6 +680,16 @@ tool(
   async (a) => { try { return ok(ops.journalCueSheet(a)); } catch (e) { return err(e.data || { error: e.message }); } }
 );
 
+tool(
+  "pr_journal_declare",
+  "AI use declaration record (1.0) for a producer: from the saved states of an edit that is already done (a Premiere Auto-Save folder or .prproj files, a DaVinci Resolve Project.db, project backups or .drp exports; `paths`) or from a journal the bridge keeps (`project`), build a record with the decisions reconstructed from save to save and the origin of each: via_bridge_ai (a logged AI call through the bridge made it), other_agent_window (only with agentLogs: a Claude Code or Codex session log on this computer shows an editing call to this editor in the same window; time match only), not_via_bridge (no logged bridge AI call; NOT a statement that a person did it), unresolved (with the reason). Writes declaration.md (fields of the Goya 2027 rules art. 3.4.3: phase, nature and purpose, tool; a block for the Spanish cultural certificate, Orden CLT/641/2025, left for the producer to sign; what the record saw and did not see), declaration.json, decisions.csv, otio/*.otio with provenance in clip metadata, and a hash-chained journal of its own; the editor's journal is not touched. `check`: re-check a declaration.json (digest, chain, source file hashes). A record of what was observed, not a certificate or proof of authorship; the program makes no statement about human involvement. Say so when you hand it over. Local only, no Premiere needed.",
+  { paths: z.array(z.string()).optional().describe("Auto-Save folder, .prproj, .drp, Project.db or Resolve project folder"), project: z.string().optional().describe("Name of a project the bridge already journals"),
+    as: z.string().optional().describe("Treat all files as one project with this name (e.g. versioned Resolve projects v11, v12, v17)"), out: z.string().optional().describe("Output folder (default ~/.premiere-bridge/exports/declaration-<project>-<date>)"),
+    agentLogs: z.boolean().optional().describe("Also read Claude Code and Codex session logs on this computer (tool names and times only)"), bridgeLog: z.boolean().optional().describe("Use the bridge's own action log (default true)"),
+    otio: z.boolean().optional().describe("Write OTIO files (default true)"), check: z.string().optional().describe("Path of a declaration.json to re-check") },
+  async (a) => { try { return ok(await ops.journalDeclare(a)); } catch (e) { return err(e.data || { error: e.message }); } }
+);
+
 // ---- sharing the journal, updates (0.8) -------------------------------------
 // Consent is asked once, in the editor's words: through Claude (pr_status
 // carries the question) or the checkbox in the panel. Default: off.

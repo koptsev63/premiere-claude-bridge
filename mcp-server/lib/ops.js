@@ -260,6 +260,7 @@ export { MIN_FREE_BYTES, rememberBaseline };
 // hand. Live through the bridge, or from Premiere's Auto-Save folder.
 
 import * as JR from "./journal.js";
+import { declare, checkDeclaration } from "./declare.js";
 import { snapshotFromProject } from "./prproj.js";
 import { markVerified } from "./origin.js";
 import { readdirSync, statSync } from "node:fs";
@@ -371,6 +372,23 @@ export function journalCueSheet({ dir, project, seq, from, to, out, fullPaths, r
   for (const [k, v] of [["from", from], ["to", to]]) if (v && Number.isNaN(Date.parse(v))) throw new BridgeError(`journal cuesheet: --${k} is not a date: ${v}`);
   if (!existsSync(d)) throw new BridgeError(`journal cuesheet: no journal at ${d}`);
   return writeCueSheet(d, { seq: seq || null, from: from || null, to: to || null, fullPaths: !!fullPaths, ...(out ? { out } : {}), ...(now ? { now } : {}) });
+}
+
+// The AI use declaration record (1.0, lib/declare.js): from saved states of an
+// edit (auto-saves, projects, Resolve databases and .drp) or from a journal the
+// bridge keeps. A record of what was observed, not a certificate.
+export async function journalDeclare({ paths = [], project, dir, as, out, agentLogs = false, bridgeLog = true, otio = true, check, root = JR.JOURNAL_ROOT, now } = {}) {
+  if (check) return checkDeclaration(check);
+  let journal = dir || null;
+  if (!journal && !paths.length && project) journal = [JR.journalDir(project, root), pjoin(root, JR.slug(project) + ".resolve")].find((d) => existsSync(d)) || JR.journalDir(project, root);
+  if (!journal && paths.length === 1 && !existsSync(paths[0])) {
+    const byName = [JR.journalDir(paths[0], root), pjoin(root, JR.slug(paths[0]) + ".resolve")].find((d) => existsSync(d));
+    if (!byName) throw new BridgeError(`journal declare: no such file or folder, and no journal named "${paths[0]}" in ${root}`);
+    journal = byName;
+  }
+  if (journal && !existsSync(journal)) throw new BridgeError(`journal declare: no journal at ${journal}`);
+  if (!journal && !paths.length) throw new BridgeError("journal declare: give an Auto-Save folder, project files, a Resolve Project.db or .drp, or a journal's project name");
+  return declare(journal ? [] : paths, { journal, as: as || null, out: out || null, agentLogs: !!agentLogs, useBridgeLog: bridgeLog !== false, otio: otio !== false, root, ...(now ? { now } : {}) });
 }
 
 // Poll: a snapshot every `everySec` while Premiere answers, plus one on

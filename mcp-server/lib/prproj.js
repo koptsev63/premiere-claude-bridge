@@ -30,13 +30,20 @@ export function readProjectXml(path) {
   return xml.toString("utf8");
 }
 
+// Effect components and their parameters are most of a real project (5,847 of
+// 9,605 objects in a 254-clip project, 26.0.2) and nothing on the way from a
+// sequence to a clip's media ever points at one: indexing them only costs time.
+export const SKIP_TAGS = /(?:Component|ComponentParam|ComponentChain)$/;
+
 // Index every element that carries ObjectID or ObjectUID: id -> { tag, body }.
-export function indexObjects(xml) {
+// `skip`: tags left out (default SKIP_TAGS; null indexes everything).
+export function indexObjects(xml, { skip = SKIP_TAGS } = {}) {
   const byId = new Map(), byUid = new Map();
   const open = /<(\w+)\s+(ObjectID|ObjectUID)="([^"]+)"[^>]*>/g;
   let m;
   while ((m = open.exec(xml))) {
     const [, tag, kind, id] = m;
+    if (skip && skip.test(tag)) continue;
     const close = xml.indexOf(`</${tag}>`, m.index + m[0].length);
     if (close < 0) continue;
     const body = xml.slice(m.index + m[0].length, close);
@@ -106,8 +113,8 @@ function tracksOf(idx, groupId, kind) {
 }
 
 // All sequences of the project in snapshot shape.
-export function readSequences(xml) {
-  const idx = indexObjects(xml);
+export function readSequences(xml, { skip } = {}) {
+  const idx = indexObjects(xml, skip === undefined ? {} : { skip });
   const seqs = [];
   for (const [uid, obj] of idx.byUid) {
     if (obj.tag !== "Sequence") continue;

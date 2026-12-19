@@ -321,8 +321,12 @@ test("the light context script: ES3, ASCII, finds a sequence by Russian name or 
 // ---- the light read and the review fixes --------------------------------------
 
 // A small Premiere for running the real ExtendScript text.
-function fakePremiere(clips, { extraSeq = false, delay } = {}) {
-  const T0 = (v) => ({ get seconds() { if (delay) delay(); return v; } });
+// clockMs: the script sees a virtual clock that moves only on property reads
+// (clockMs per .seconds read), so a read cut by its deadline is cut at the same
+// row on any machine, however loaded.
+function fakePremiere(clips, { extraSeq = false, clockMs } = {}) {
+  let virtualNow = 1_000_000;
+  const T0 = (v) => ({ get seconds() { if (clockMs) virtualNow += clockMs; return v; } });
   const item = (c) => ({ nodeId: "n:" + c.path, getMediaPath: () => c.path });
   const toClip = (c) => ({ name: c.name, projectItem: item(c), start: T0(c.start), end: T0(c.end), inPoint: T0(c.inPoint), outPoint: T0(c.outPoint) });
   const track = (rows) => { const t = { clips: { numItems: rows.length } }; rows.forEach((c, i) => { t.clips[i] = toClip(c); }); t.clips.setEnd = (i, v) => { t.clips[i].end = T0(v); }; return t; };
@@ -330,6 +334,7 @@ function fakePremiere(clips, { extraSeq = false, delay } = {}) {
   const a = mk("S", "sid", clips), sequences = { numSequences: 1, 0: a };
   if (extraSeq) { sequences[1] = mk("Other", "sid2", [C]); sequences.numSequences = 2; }
   const context = { app: { project: { name: "x.prproj", sequences, activeSequence: a } } };
+  if (clockMs) context.Date = function VirtualDate() { return { getTime: () => virtualNow }; };
   vm.createContext(context);
   return { context, call: async (body) => vm.runInContext(`(function(){ try { var __r = (function(){ ${body} })(); return (typeof __r === 'undefined') ? '' : (typeof __r === 'string' ? __r : JSON.stringify(__r)); } catch(e){ return JSON.stringify({error: e.toString(), line: e.line}); } })()`, context) };
 }
@@ -394,10 +399,12 @@ test("an eval that throws after a partial edit answers as before and logs the pa
 test("a sequence too big to read in time: the edit still runs, effect unknown, that sequence is not read for a while", async () => {
   const root = tempRoot();
   try {
-    // about 1 ms per clip row: Premiere at its fast pace, so the cut is about the sequence's size
-    const wait = () => { const e = performance.now() + 0.1; while (performance.now() < e); };
+    // 1 ms per clip row (4 time reads of 0.25 ms) on a virtual clock: Premiere at its fast
+    // pace, so the cut is about the sequence's size. A wall-clock busy wait made this
+    // flaky: on a loaded machine the rows per ms fell under the "slow regime" line
+    // (lib/seq.js __bstSlow) and the sequence was, correctly, not paused.
     const many = Array.from({ length: 2000 }, (_, i) => clip(`m${i}.mp4`, i, i + 1, 0, 1));
-    const P = fakePremiere(many, { delay: wait });
+    const P = fakePremiere(many, { clockMs: 0.25 });
     const sent = [];
     const call = async (b) => { sent.push(b); return P.call(b); };
     assert.equal(await AI.runEval(EDIT, prepareEvalCode(EDIT).code, { call, root }), "done");

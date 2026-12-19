@@ -42,7 +42,7 @@ You need Premiere Pro 2024 or newer, or DaVinci Resolve Studio, and a Claude or 
 
 **If a video arrives with no picture.** Clips from YouTube are often in a format that Premiere opens without an image. Just ask Claude to import the file: the bridge checks it beforehand and makes a working copy if needed.
 
-**Help train the assistant.** The panel has a checkbox "Help train the assistant", on by default since version 0.8.3. The bridge sends an anonymized outline of the edit: where the cuts are, how many takes were shot, shot lengths. No video, no audio, no names. Only work done after the bridge update is sent. If you do not want this, uncheck the box or tell Claude "do not send the journal". A project under NDA can be excluded: the checkbox "Do not send this project" or the phrase "do not send this project" to Claude. If you turn off the main checkbox, everything already sent is deleted. Details and the privacy policy: [DATA.md](DATA.md).
+**Help train the assistant.** The panel has a checkbox "Help train the assistant". Since 0.9 it is off unless you tick it: until then nothing leaves your computer, and the editing journal is still kept locally. If you tick it (or tell Claude "send the journal"), the bridge sends an anonymized outline of the edit: where the cuts are, how many takes were shot, shot lengths. No video, no audio, no names. Only work done after you turned it on is sent. To stop, uncheck the box or tell Claude "do not send the journal". A project under NDA can be excluded: the checkbox "Do not send this project" or the phrase "do not send this project" to Claude. If you turn off the main checkbox, everything already sent is deleted. Details and the privacy policy: [DATA.md](DATA.md).
 
 **Editors' chat.** Questions, bugs, wishes, techniques: [t.me/+Fw5nSiqUkCswNjBi](https://t.me/+Fw5nSiqUkCswNjBi)
 
@@ -227,7 +227,9 @@ New-ItemProperty -Path "HKCU:\Software\Adobe\CSXS.12" -Name PlayerDebugMode -Val
 mklink /D "$env:APPDATA\Adobe\CEP\extensions\com.koptsev.claude-bridge" "$(Get-Location)\cep-extension"
 ```
 
-Restart Premiere → **Window → Extensions → Claude Bridge** → green "Connected to Claude".
+Then, once: `node mcp-server/recorder.js config` (tells the journal recorder where the bridge and node are; a Claude session with the bridge writes the same file on start).
+
+Restart Premiere → **Window → Extensions → Claude Bridge** → green "Connected to Claude". The Journal light at the top turns green within a minute of opening a saved project.
 
 ### First connection (where people get stuck)
 
@@ -273,8 +275,8 @@ brew install yt-dlp ffmpeg          # macOS
 | `pr_get_timeline` / `pr_get_inout` | Any sequence's clips with borders in seconds; the render range after a manual trim |
 | `pr_delete_sequence` / `pr_move_to_bin` / `pr_list_bin` / `pr_save_project` | Project housekeeping |
 | `pr_build_sequences` | Many sequences from one spec: import, create, motion, keyframes, markers, open |
-| `pr_share` / `pr_update_bridge` | Help train the assistant (on by default since 0.8.3, off with one click, see [DATA.md](DATA.md)); update in one sentence: "update the bridge" |
-| `pr_journal_snapshot` / `pr_journal_report` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report |
+| `pr_share` / `pr_update_bridge` | Help train the assistant (off unless the editor opts in, since 0.9; see [DATA.md](DATA.md)); update in one sentence: "update the bridge" |
+| `pr_journal_snapshot` / `pr_journal_report` / `pr_journal_verify` / `pr_journal_cuesheet` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report; the hash-chain check and the AI cue sheet export (0.9) |
 
 → **Full tool reference + ExtendScript recipes:** [`docs/tools.md`](docs/tools.md)
 
@@ -282,7 +284,7 @@ brew install yt-dlp ffmpeg          # macOS
 
 - **Updates.** `pr_status` says when a new release is out. The editor tells Claude "update the bridge"; `pr_update_bridge` pulls and reinstalls a git install (never touching local edits) or hands a Claude Desktop install the new `.mcpb`.
 - **Updates arrive on their own (0.8.6).** A git install moves itself to each new release in the background (fast-forward to the release tag, never over local edits or commits, only on the default branch); Claude says when a restart is needed. Off: `pk.js update auto off` or "do not update on your own". A Claude Desktop bundle still updates with "update the bridge".
-- **Sharing the journal.** On by default since 0.8.3, off with one click (panel checkbox) or one sentence to Claude; Claude tells the editor once. An earlier no stays a no. While on, every 10 minutes the bridge reads Premiere's new Auto-Save files and saved projects (found from Premiere's own recent projects list, so work done with Claude closed is caught up) and, since 0.8.7, DaVinci Resolve projects (each `Project.db` in Resolve's project library, read from a copy, plus project backups and `.drp` files in Resolve's backup folder) into the journal and sends new decisions and sequence shapes, anonymized with a salt that never leaves the machine. Only work done after the first run of 0.8.3 (or after turning it back on) is sent, and any project can be kept out for good (NDA): panel checkbox or "do not send this project". A later no deletes everything sent. `pk.js share status | on | off | preview | send | doctor | exclude [project]`; `doctor` says in words why nothing went. Full terms and privacy policy: [DATA.md](DATA.md).
+- **Sharing the journal.** Since 0.9 off unless the editor opts in (panel checkbox or one sentence to Claude); an editor who never chose is told once that nothing leaves the machine and how to opt in. An earlier yes stays a yes, an earlier no stays a no. From 0.8.3 to 0.8.10 it was on by default. Every 10 minutes, whether sharing is on or off, the bridge reads Premiere's new Auto-Save files and saved projects (found from Premiere's own recent projects list, so work done with Claude closed is caught up) and, since 0.8.7, DaVinci Resolve projects (each `Project.db` in Resolve's project library, read from a copy, plus project backups and `.drp` files in Resolve's backup folder) into the local journal. Only while sharing is on does it send new decisions and sequence shapes, anonymized with a salt that never leaves the machine; with sharing off no request is made. Only work done after the editor turned sharing on is sent, and any project can be kept out for good (NDA): panel checkbox or "do not send this project". A later no deletes everything sent. `pk.js share status | on | off | preview | send | doctor | exclude [project]`; `doctor` says in words why nothing went. Full terms and privacy policy: [DATA.md](DATA.md).
 - **Editors' chat:** [t.me/+Fw5nSiqUkCswNjBi](https://t.me/+Fw5nSiqUkCswNjBi)
 
 ### New in 0.7: the editor's journal
@@ -306,6 +308,62 @@ edit leads the picture - was never recorded. Now it is, as structure only
 
 Checked on 100 real autosaves of four projects (3811 decisions) and live on
 an open project. Ask the editor first; the journal is their work.
+
+Since 0.9 the local journal is also a record that shows tampering:
+
+- Each decision's origin is worked out when it is recorded and kept in
+  `events.origin.jsonl` next to `events.jsonl`, by event id; that file is
+  never read for sharing. Labels: `via_bridge_ai`, `not_via_bridge`,
+  `unresolved` (with a reason). `not_via_bridge` only means no logged bridge
+  call touched the edit; it does not mean a person made it. Decisions from
+  before 0.9 are attributed when the report is read.
+- Coverage: `events.jsonl` gets `recorder_start` when a running bridge or
+  `journal watch` first looks at a project, and `coverage_gap {from, to}`
+  when no recorder looked for more than twice the expected interval. The
+  report has a coverage section: covered windows, gaps, and how many
+  decisions span a gap.
+- Hash chain: every line written since 0.9 in both files carries
+  `prev_hash` and `hash` (SHA-256 over the previous hash and the line's
+  canonical JSON). `pk.js journal verify [project]` / `pr_journal_verify`
+  says whether the chain holds, the first broken line, and how many lines
+  are pre-chain (written before 0.9). None of this is sent when sharing is on.
+
+#### The recorder: a journal without a Claude session (0.9)
+
+The panel's bundle has a second, invisible extension that starts with
+Premiere. It records the journal while you edit, with no Claude session
+open and nothing to click; the panel only shows a light ("Recording - last
+recorded 14:32"), today's decisions by origin, the chain check, and an
+"Export AI cue sheet" button. By default it never reads the timeline
+through Premiere: it watches the saved project file (every Cmd+S) and
+Premiere's Auto-Save folder for it, and parses each new save in its own
+node process (a 2,000-clip project takes well under a second there, none
+of it in Premiere). The only question it asks Premiere is the open
+project's path, one property read, on start and when the active sequence
+changes. So decisions are recorded at each save / auto-save, and the cue
+sheet says so. The old live read of the timeline is an opt-in
+(`node mcp-server/recorder.js mode live`); it holds Premiere's UI for up to
+3 s per read on a big project. It needs a node on the machine and
+`~/.premiere-bridge/config.json`, which the bridge writes on start; without
+a Claude session run `node mcp-server/recorder.js config` once. Off: untick
+"Record" in the panel, or create `~/.premiere-bridge/recorder-off`. Errors
+go to `~/.premiere-bridge/recorder.log`. Details and a live test:
+[docs/install.md](docs/install.md#the-headless-recorder-09).
+
+#### AI cue sheet
+
+`pk.js journal cuesheet "podcast.prproj"` (or `pr_journal_cuesheet`, or
+"make the AI cue sheet" to Claude) writes a CSV and a printable HTML to
+`~/.premiere-bridge/exports/`: every recorded timeline decision with its
+record timecode, track, source clip, type and origin ("AI proposed via
+bridge (logged)" with client, model and action id; "No bridge AI call
+recorded"; "Unresolved"), plus coverage gaps and the hash-chain check in
+the header, and a blank section where the producer declares other AI tools
+used. Options: `--seq`, `--from`, `--to`, `--out`, `--full-paths`. It is a
+record of what the bridge observed on this computer to attach to an AI-use
+declaration, not a certificate or proof of authorship: edits made outside
+the bridge or while no recorder ran are not in it. Sample:
+[examples/cuesheet-sample.html](examples/cuesheet-sample.html).
 
 ### New in 0.6: sequences without a single click
 
@@ -497,7 +555,7 @@ Look for [`good first issue`](https://github.com/koptsev63/premiere-claude-bridg
 
 ## Privacy
 
-Journal sharing is on by default and off with one click on "Help train the assistant"; turning it off deletes everything sent. What goes, what never goes, who keeps it and how to delete it: [DATA.md](DATA.md), the privacy policy.
+Journal sharing is off unless you tick "Help train the assistant" (since 0.9); without it nothing leaves your computer and the journal stays local. Turning it off later deletes everything sent. What goes, what never goes, who keeps it and how to delete it: [DATA.md](DATA.md), the privacy policy.
 
 ## License
 

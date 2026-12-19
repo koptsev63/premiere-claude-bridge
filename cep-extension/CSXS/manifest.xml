@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionManifest Version="11.0"
     ExtensionBundleId="com.koptsev.claude-bridge"
-    ExtensionBundleVersion="0.1.0"
+    ExtensionBundleVersion="0.9.0"
     ExtensionBundleName="Claude Bridge"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
     <Extension Id="com.koptsev.claude-bridge.panel" Version="0.1.0"/>
+    <Extension Id="com.koptsev.claude-bridge.recorder" Version="0.9.0"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
@@ -38,10 +39,37 @@
           <Type>Panel</Type>
           <Menu>Claude Bridge</Menu>
           <Geometry>
-            <Size><Height>240</Height><Width>340</Width></Size>
+            <Size><Height>380</Height><Width>340</Width></Size>
             <MinSize><Height>140</Height><Width>260</Width></MinSize>
           </Geometry>
           <Icons/>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+    <!-- 0.9: the headless recorder. Invisible, no menu entry, starts with Premiere
+         (ApplicationActivate), keeps the local journal without a Claude session. -->
+    <Extension Id="com.koptsev.claude-bridge.recorder">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./recorder.html</MainPath>
+          <CEFCommandLine>
+            <Parameter>--allow-file-access</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+          <StartOn>
+            <Event>com.adobe.csxs.events.ApplicationActivate</Event>
+          </StartOn>
+        </Lifecycle>
+        <UI>
+          <Type>Custom</Type>
+          <Geometry>
+            <Size><Height>1</Height><Width>1</Width></Size>
+          </Geometry>
         </UI>
       </DispatchInfo>
     </Extension>

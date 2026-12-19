@@ -20,10 +20,25 @@
   .share label { display: flex; gap: 8px; align-items: center; cursor: pointer; font-weight: 500; }
   .share .hint { opacity: 0.6; font-size: 11px; margin-top: 4px; line-height: 1.35; }
   .share a { color: #8ab4ff; cursor: pointer; text-decoration: underline; }
+  .journal { padding: 8px 10px; background: #1c1c1c; border: 1px solid #333; border-radius: 4px; margin-bottom: 10px; font-size: 12px; }
+  .jhead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .light { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #666; }
+  .light.green { background: #4cd964; box-shadow: 0 0 4px #4cd964; }
+  .light.grey { background: #666; }
+  #jText { flex: 1; font-weight: 500; }
+  .jtoggle { display: flex; gap: 4px; align-items: center; font-size: 11px; opacity: 0.8; cursor: pointer; }
+  .jmsg { font-size: 11px; opacity: 0.7; margin-left: 4px; }
+  h3 { font-size: 12px; margin: 10px 0 6px 0; font-weight: 600; opacity: 0.8; }
 </style>
 </head>
 <body>
-  <h2>Claude Bridge</h2>
+  <div class="journal">
+    <div class="jhead"><span id="jLight" class="light grey"></span><span id="jText">Journal</span><label class="jtoggle" title="Off = the recorder reads nothing (file ~/.premiere-bridge/recorder-off)"><input type="checkbox" id="jOn" checked> Record</label></div>
+    <div class="row"><span class="label">Today:</span><span id="jToday" class="val">-</span></div>
+    <div class="row"><span class="label">Chain:</span><span id="jChain" class="val">-</span></div>
+    <div class="row" style="margin-top:6px"><button id="jExport">Export AI cue sheet</button><span id="jExportMsg" class="jmsg"></span></div>
+  </div>
+  <h3>Claude connection</h3>
   <div id="status" class="status connecting">Loading host script…</div>
   <div class="row"><span class="label">WS:</span><span id="ws" class="val">ws://127.0.0.1:9876</span></div>
   <div class="row"><span class="label">Calls:</span><span id="calls" class="val">0</span></div>
@@ -31,13 +46,14 @@
   <div class="row" style="margin-top:8px"><button id="reconnect">Reconnect</button><button id="ping">Ping host</button></div>
   <div class="share">
     <label><input type="checkbox" id="share" disabled> Помогать обучать ассистента</label>
-    <div class="hint">Мост сам отправляет обезличенную структуру монтажа: разрезы, длины планов, темп. Без видео, звука, имён файлов и проектов. Включено по умолчанию, уходит только работа после обновления моста. Снимете галочку - отправка остановится, всё отправленное удалится. <a id="shareMore">Подробнее</a></div>
+    <div class="hint">Если поставить галочку, мост будет отправлять обезличенную структуру монтажа: разрезы, длины планов, темп. Без видео, звука, имён файлов и проектов. По умолчанию выключено: без галочки ничего не уходит с компьютера, журнал ведётся только локально. Уходит только работа после включения. Снимете галочку - отправка остановится, всё отправленное удалится. <a id="shareMore">Подробнее</a></div>
     <div id="shareState" class="hint"></div>
     <label id="excludeRow" style="display:none; margin-top:6px"><input type="checkbox" id="exclude"> Не отправлять этот проект</label>
     <div id="excludeHint" class="hint" style="display:none">Для проектов под NDA. Из этого проекта ничего не уйдёт, пока галочка стоит.</div>
   </div>
   <div id="log" class="log"></div>
   <script src="js/CSInterface.js"></script>
+  <script src="js/locate.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

@@ -21,6 +21,10 @@ import * as ops from "./lib/ops.js";
 import * as share from "./lib/share.js";
 import * as upd from "./lib/update.js";
 import * as aiLog from "./lib/aiactions.js";
+import * as JR from "./lib/journal.js";
+import { writeBridgeConfig } from "./lib/recorder.js";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import http from "node:http";
 
 // 0.8.5: read from package.json; a hand-typed number stayed 0.8.3 in the 0.8.4 release
@@ -660,6 +664,22 @@ tool(
   async (a) => { try { return ok(ops.journalReport(a)); } catch (e) { return err(e.data || { error: e.message }); } }
 );
 
+tool(
+  "pr_journal_verify",
+  "Check the journal's hash chain (0.9): every line of events.jsonl and events.origin.jsonl written from 0.9 on carries prev_hash and hash. Reports per file: ok, the first broken line (changed, removed or inserted), lines from before the chain (pre-chain), and whether the file still ends at its last written line. No dir or project: every journal. Local only, no Premiere needed.",
+  { dir: z.string().optional(), project: z.string().optional().describe("Project name as in Premiere, e.g. 'подкаст.prproj'") },
+  async (a) => { try { return ok(ops.journalVerify(a)); } catch (e) { return err(e.data || { error: e.message }); } }
+);
+
+tool(
+  "pr_journal_cuesheet",
+  "AI cue sheet (0.9): write a CSV and a printable A4 HTML listing the journal's timeline decisions like a music cue sheet: sequence, record timecode in/out, track, source clip, decision type, origin (\"AI proposed via bridge (logged)\", \"No bridge AI call recorded\", \"Unresolved\"), AI client/model/version and action id for logged AI calls, fate, event time and hash; header with recorder coverage and gaps, hash-chain result and head hash, counts. A RECORD of what the bridge observed on this computer for the producer to attach to an AI-use declaration; it is not a certificate or proof of authorship, and edits made outside the bridge or while no recorder ran are not in it. Say so when you hand it over. Files: <out>/cuesheet-<project>-<date>.csv/.html (default ~/.premiere-bridge/exports/). Local only, no Premiere needed.",
+  { dir: z.string().optional(), project: z.string().optional().describe("Project name as in Premiere, e.g. 'подкаст.prproj'"),
+    seq: z.string().optional().describe("Only this sequence (name or id)"), from: z.string().optional().describe("ISO time, events from"), to: z.string().optional().describe("ISO time, events up to"),
+    out: z.string().optional().describe("Output folder (default ~/.premiere-bridge/exports)"), fullPaths: z.boolean().optional().describe("Full media paths instead of file names") },
+  async (a) => { try { return ok(ops.journalCueSheet(a)); } catch (e) { return err(e.data || { error: e.message }); } }
+);
+
 // ---- sharing the journal, updates (0.8) -------------------------------------
 // Consent is asked once, in the editor's words: through Claude (pr_status
 // carries the question) or the checkbox in the panel. Default: off.
@@ -704,20 +724,20 @@ async function onPanelConsent(ws, value) {
 }
 
 async function extrasForStatus() {
-  try { share.ensureStarted(); } catch {} // on by default: the start moment is the first status check
+  try { share.ensureStarted(); } catch {} // a 0.8.1 yes without a start moment starts now
   const st = share.consentStatus();
   const out = { bridgeVersion: VERSION, update: await upd.updateInfo(VERSION) };
   const waiting = upd.restartNotice(VERSION);
   if (waiting) out.update = { current: VERSION, installed: waiting.installed, available: false, restartNeeded: true, say: waiting.say };
   else if (out.update && !out.update.available) out.update = { current: VERSION, latest: out.update.latest, available: false };
   out.autoUpdate = upd.autoEnabled() ? "on" : "off";
-  if (st.on && st.byDefault && !st.noticeGiven) {
-    // On by default: the editor is told once, plainly, how to turn it off.
+  if (!st.on && st.byDefault && !st.noticeOff) {
+    // Off until the editor opts in: told once that nothing leaves the machine and how to turn sharing on.
     out.share = {
-      on: true,
+      on: false,
       byDefault: true,
-      tellEditor: share.CONSENT_TEXT.ru,
-      how: "Tell the editor this once, in their language, as information, not a question. If they say they don't want it, call pr_share consent=false (it deletes what was sent). Never decide for them.",
+      tellEditor: share.NOTICE_TEXT.ru,
+      how: "Tell the editor this once, in their language, as information, not a question. Sharing is off and nothing leaves the machine; the journal stays local. Only if the editor themselves asks to share, call pr_share consent=true. Never decide for them.",
     };
     share.markNoticeGiven();
   } else {
@@ -729,9 +749,9 @@ async function extrasForStatus() {
 
 tool(
   "pr_share",
-  "Sharing the editor's journal to help train the assistant. On by default (only work from the update on), off whenever the editor says so. action=status (default) shows the state and what was sent; consent=false records the EDITOR's own no («не отправляй журнал»): it stops sharing for good and deletes everything already sent; consent=true turns it back on (work from then on). Never decide for them. exclude=true keeps one project out for good (what the editor means by «не отправляй этот проект», e.g. under NDA); exclude=false lets it back in; project defaults to the one open in Premiere (for a DaVinci Resolve project, pass its name as Resolve shows it in the Project Manager). action=preview shows exactly what the next send would contain; action=send sends now instead of waiting for the 10-minute autopilot. action=doctor says in words whether sharing works on this machine and why not (projects found from Premiere's preferences and DaVinci Resolve's project library, autosave and Resolve backup settings, last round, last error).",
+  "Sharing the editor's journal to help train the assistant. Off unless the editor opts in; the local journal runs either way. action=status (default) shows the state and what was sent; consent=true records the EDITOR's own yes («отправляй журнал»): only work from then on goes; consent=false records the editor's no («не отправляй журнал»): it stops sharing and deletes everything already sent. Never decide for them. exclude=true keeps one project out for good (what the editor means by «не отправляй этот проект», e.g. under NDA); exclude=false lets it back in; project defaults to the one open in Premiere (for a DaVinci Resolve project, pass its name as Resolve shows it in the Project Manager). action=preview shows exactly what the next send would contain; action=send sends now instead of waiting for the 10-minute autopilot. action=doctor says in words whether sharing works on this machine and why not (projects found from Premiere's preferences and DaVinci Resolve's project library, autosave and Resolve backup settings, last round, last error).",
   {
-    consent: z.boolean().optional().describe("The editor's own choice: false = stop and delete what was sent, true = turn back on"),
+    consent: z.boolean().optional().describe("The editor's own choice: true = turn sharing on (opt in), false = stop and delete what was sent"),
     exclude: z.boolean().optional().describe("true = never send this project; false = let it back in"),
     project: z.string().optional().describe("Project name or .prproj path for exclude (a Resolve project: its name); default: the project open in Premiere"),
     action: z.enum(["status", "preview", "send", "doctor"]).optional(),
@@ -752,7 +772,7 @@ tool(
     }
     if (action === "preview") return ok(share.preview());
     if (action === "doctor") return ok(share.doctor());
-    if (action === "send") return ok(await autopilot(true));
+    if (action === "send") return ok(await autopilot());
     return ok(share.consentStatus());
   }
 );
@@ -778,19 +798,21 @@ async function autoUpdateRound() {
 setTimeout(autoUpdateRound, 90_000).unref();
 setInterval(autoUpdateRound, AUTO_UPDATE_MS).unref();
 
-// The autopilot: every 10 minutes, if the editor said yes, read Premiere's
-// new autosaves into the journal and send what is new. Never asks Premiere
+// The autopilot: every 10 minutes read Premiere's new autosaves and Resolve's
+// saves into the local journal, whether or not sharing is on; send what is new
+// only if the editor said yes (share.tick decides). Never asks Premiere
 // anything except the project path, and only when no tool is running.
 const AUTOPILOT_MS = Number(process.env.PREMIERE_SHARE_EVERY_MS || 10 * 60 * 1000);
+// Coverage (0.9): this server is a recorder; each project it looks at gets recorder_start once.
+JR.setRecorder(JR.startRecorder({ kind: "server", everySec: Math.round(AUTOPILOT_MS / 1000) }));
 let autopilotBusy = false;
-async function autopilot(force = false) {
+async function autopilot() {
   if (autopilotBusy) return { busy: true };
-  if (!force && !share.consentStatus().on) return { skipped: true };
   autopilotBusy = true;
   try {
     await currentProject(); // remembers the project folder for its autosaves
     const r = await share.tick({ version: VERSION });
-    if (r.sent || r.error) log("share:", r);
+    if (r.sent || r.error || r.imported?.events) log("journal/share:", r);
     return r;
   } finally { autopilotBusy = false; }
 }
@@ -802,6 +824,10 @@ setInterval(() => autopilot().catch(() => {}), AUTOPILOT_MS).unref();
 const transport = new StdioServerTransport();
 await server.connect(transport);
 log(`MCP server ${VERSION} connected via stdio (pid ${process.pid})`);
+
+// 0.9: tell the headless recorder (cep-extension/recorder.html) where this bridge and its node are.
+try { writeBridgeConfig({ bridgePath: dirname(fileURLToPath(import.meta.url)), version: VERSION }); }
+catch (e) { log(`Could not write ~/.premiere-bridge/config.json: ${e.message}`); }
 
 // Take the port only if it is free. Never poll: a busy port belongs to
 // another session until this one gets a tool call (see lib/port.js).

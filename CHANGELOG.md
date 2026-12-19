@@ -1,5 +1,140 @@
 # Changelog
 
+## [0.9.0] - Unreleased
+
+Nothing leaves the machine unless the editor opts in, and the local journal
+runs regardless of sharing.
+
+### Changed
+- The local journal no longer depends on sharing. Every 10 minutes the
+  autopilot reads new Premiere autosaves and saved projects and DaVinci
+  Resolve saves into the journal on this machine, whether sharing is on or
+  off. Before, the whole round was skipped while sharing was off. Only the
+  send to the receiver waits for the editor's yes; with sharing off no
+  request is made.
+- Sharing is opt-in: on only after an explicit yes (panel checkbox
+  "Help train the assistant", `pr_share consent=true`, `pk.js share on`).
+  **Behaviour change for existing users who never chose:** under 0.8.3-0.8.10
+  they were sharing by default; after this update sending stops. What was
+  sent in that period stays on the receiver until the editor says no
+  (`pr_share consent=false`, or ticking and clearing the checkbox), which
+  deletes it. An explicit earlier yes stays a yes, an explicit no stays a no.
+  Opting in starts from that moment: work done while sharing was off never
+  goes. `consentVersion` sent with each batch is now 3.
+- `pr_status` tells an editor who never chose, once, that nothing leaves the
+  machine, the journal stays local, and how to opt in (replaces the 0.8.3
+  "on by default" notice; editors who heard the old notice hear the new one
+  once). The panel hint and state lines say the same; `pr_share doctor` says
+  whether sharing is off by default or by the editor's no.
+- Sharing drops `id`, `prev_hash` and `hash` from every row and never sends
+  `recorder_start` / `coverage_gap` lines; `events.origin.jsonl` is never
+  read.
+
+### Added
+- The local journal records the origin of each decision when it is recorded:
+  `events.origin.jsonl` (local only, never read for sharing) holds
+  `origin` (`via_bridge_ai` / `not_via_bridge` / `unresolved`),
+  `origin_reason` and `action_ids` by event id. Every new decision row in
+  `events.jsonl` gets a random `id`. `pr_journal_report` / `pk.js journal
+  report` use the recorded origin and work out the rest (decisions from
+  before 0.9) at report time, and say how many of each. `not_via_bridge`
+  still means only that no logged bridge call touched the edit, not that a
+  person made it.
+- Coverage markers in `events.jsonl`: `recorder_start` the first time a
+  running bridge server (its 10-minute autopilot round counts as a look at
+  every project whose saves it reads) or `pk.js journal watch` looks at a
+  project, and `coverage_gap {from, to}` when a look comes more than twice
+  the expected interval after the previous one. One-off snapshots and
+  imports are not recorders. The report gains a "coverage" section: covered
+  windows, gaps, and decisions whose window reaches outside covered time.
+- Hash chain: every line written to `events.jsonl` and
+  `events.origin.jsonl` carries `prev_hash` and `hash` = sha256(prev_hash +
+  canonical JSON of the line without those fields); `<file>.head` keeps the
+  last hash, so lines cut off the end show too. Lines from before 0.9 are a
+  pre-chain segment (the first chained line's `prev_hash` covers their text);
+  lines without a hash written later by an older bridge are counted.
+  `pk.js journal verify [project]` (all journals if none) and the MCP tool
+  `pr_journal_verify` report: chain ok, the first broken line and why,
+  pre-chain line count.
+- AI cue sheet: `pk.js journal cuesheet [project] [--seq name] [--from ISO]
+  [--to ISO] [--out dir] [--full-paths]` and the MCP tool
+  `pr_journal_cuesheet` write `cuesheet-<project>-<date>.csv` and `.html`
+  (default `~/.premiere-bridge/exports/`): the journal's timeline decisions
+  laid out like a music cue sheet, for a producer to attach to an AI-use
+  declaration. One row per decision: sequence, record timecode in/out
+  (non-drop unless the sequence is marked drop-frame), track, source clip
+  (file name, full path on request), decision type, origin in plain words
+  ("AI proposed via bridge (logged)", "No bridge AI call recorded",
+  "Unresolved"), AI client, model, client version and action id for logged
+  AI calls, fate, event time and hash. The header gives the period,
+  recorder coverage windows and gaps, the hash-chain result (OK, broken at
+  line N, pre-chain lines) and head hash, and counts by origin and type.
+  The HTML is a single printable A4 page set with no scripts or external
+  assets, and a blank section for other AI tools the producer declares
+  (tool, phase, nature and purpose) with a signature line. It is a record
+  of what the bridge observed on this computer, not a certificate or proof
+  of authorship, and says so in the document. Sample:
+  `examples/cuesheet-sample.html`.
+- Headless recorder: a second, invisible extension in the panel's bundle
+  (`com.koptsev.claude-bridge.recorder`, AutoVisible false, starts on
+  Premiere's ApplicationActivate). It keeps the local journal while the
+  editor works, with no Claude session open and nothing to click.
+  **File-based by default:** it never reads the timeline through
+  ExtendScript (which runs on Premiere's main thread). It watches the
+  project file and Premiere's Auto-Save folders for that project, and
+  parses each new save in its own node process with the `journal import`
+  parser. The only ExtendScript call is `app.project.path` on start and on
+  `onActiveSequenceChanged` (at most once per 30 s, 3 s wait, 10 min
+  back-off); without an answer the project is found from its new saves.
+  `recorder_start` carries `mode: "file"`; a look is a check of the files
+  every 60 s. Status in `~/.premiere-bridge/recorder-status.json`
+  (`lastParseMs`, `maxParseMs`, `lastIngest`, `pathAsks`), errors to
+  `~/.premiere-bridge/recorder.log` only. No dialogs.
+- Live mode, opt-in only (`node mcp-server/recorder.js mode live`,
+  `config.json` `recorder.mode`): the earlier time-bounded read of the open
+  timeline after change events and every 60 s. A live test on a real
+  project (Premiere 2026) showed reads failing at the 3 s limit and up to
+  15 s per read, i.e. a frozen UI, which is why it is no longer the default.
+- Cue sheet and report: a granularity line, "recorded at each project save /
+  Premiere auto-save" for file-based recorders (and the server's autopilot),
+  "recorded at each look at the open timeline" for live ones.
+- Origin `not_via_bridge` with `origin_reason` `bridge_server_not_running`:
+  the recorder lists bridge processes (`server.js`, `pk.js`, any version or
+  clone, plus `.ai-server-*` markers) every look and keeps
+  `journal/.bridge-presence.json`. If it watched the whole window between
+  two snapshots, no bridge process was alive in it and no call is logged,
+  no bridge AI call was possible. Applies before tracking started too.
+  Everything less certain stays `unresolved`.
+- Off switch: the panel's "Record" checkbox, `node mcp-server/recorder.js
+  off|on`, or the file `~/.premiere-bridge/recorder-off`; while it exists
+  the recorder reads no file and asks Premiere nothing.
+- Panel "Journal" view, first in the panel: a recording light (green when
+  the recorder is alive and looked at the timeline in the last 3 minutes)
+  with "last recorded HH:MM", today's decisions by origin, the hash-chain
+  check, and "Export AI cue sheet" (writes the cue sheet for the open
+  project and opens `~/.premiere-bridge/exports/`). The connection block
+  is unchanged below it; the default panel height is 380 px.
+- `~/.premiere-bridge/config.json` (bridge folder and node binary), written
+  by the MCP server on every start and by `node mcp-server/recorder.js
+  config`. The CEP pages fall back to the `mcp-server/` next to a symlinked
+  `cep-extension/` and to the usual node locations.
+
+### Changed (recorder)
+- `ops.recordLiveSnapshot` split out of `journalSnapshot`; a recorder read
+  that finds the timeline unchanged marks the snapshot verified like a
+  `live` one does (`ai-verified.json`).
+
+### Fixed
+- Recorder status counted decisions written by an older bridge (no event id,
+  so no record-time origin) as `unresolved`; their origin is now worked out
+  like a report does, with the reason kept (`unresolvedReasons`).
+- `.prproj` parsing skips effect components and parameters (most of a real
+  project, never on the path from a sequence to a clip's media): same
+  result on 22 real files, a 2,000-clip project parses ~6x faster.
+- Test: the "sequence too big to read" origin test is deterministic (a
+  virtual clock in the fake Premiere instead of a wall-clock busy wait); it
+  failed intermittently on a loaded machine. Code unchanged.
+
 ## [0.8.10] - 2026-11-20 - the measurements were audited against a viewer
 
 Three days of real use, then an audit. An editor looked at every cut the motion

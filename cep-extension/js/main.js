@@ -23,14 +23,14 @@
     if (msg.dataUrl) dataUrl = msg.dataUrl;
     shareBox.disabled = false;
     excludeBox.disabled = false;
-    // 0.8.3 sends "on" (on by default); an older bridge sends only "consent"
-    var on = msg.on === undefined ? msg.consent === true : !!msg.on;
+    // 0.8.3+ sends "on"; an older bridge sends only "consent". Anything unclear = off (0.9: opt-in)
+    var on = msg.on === undefined ? msg.consent === true : msg.on === true;
     var last = msg.lastUpload ? " Последняя отправка: " + new Date(msg.lastUpload).toLocaleString() : "";
     shareBox.checked = on;
-    if (on && msg.byDefault) shareState.textContent = "Включено по умолчанию. Не хотите отправлять - снимите галочку." + last;
+    if (on && msg.byDefault) shareState.textContent = "Включено по умолчанию (старая версия моста). Не хотите отправлять - снимите галочку." + last;
     else if (on) shareState.textContent = "Включено." + last;
-    else if (msg.consent === false) shareState.textContent = "Выключено.";
-    else shareState.textContent = "Вы ещё не выбирали.";
+    else if (msg.consent === false) shareState.textContent = "Выключено. Журнал ведётся только на этом компьютере.";
+    else shareState.textContent = "Выключено: ничего не отправляется, журнал ведётся только на этом компьютере. Включить - поставьте галочку.";
     var showEx = on && !!msg.project;
     excludeRow.style.display = showEx ? "flex" : "none";
     excludeHint.style.display = showEx ? "block" : "none";
@@ -166,6 +166,101 @@
       log("ping result: " + (res ? res.slice(0, 200) : "(empty)"));
     });
   });
+
+  // ---- Journal view (0.9) ---------------------------------------------------
+  // What the headless recorder (recorder.html) keeps: its light, today's
+  // decisions by origin, the chain check, and the AI cue sheet export. Works
+  // with no Claude session: it reads ~/.premiere-bridge and runs
+  // mcp-server/recorder.js with a local node for the numbers it cannot read.
+  var L = window.BridgeLocate;
+  var jLight = document.getElementById("jLight"), jText = document.getElementById("jText");
+  var jOn = document.getElementById("jOn"), jToday = document.getElementById("jToday"), jChain = document.getElementById("jChain");
+  var jExport = document.getElementById("jExport"), jExportMsg = document.getElementById("jExportMsg");
+  var cpm = null, pathm = null;
+  try { cpm = require("child_process"); pathm = require("path"); } catch (e) {}
+  var lastSummaryRun = 0, summaryBusy = false, currentProject = null;
+
+  function runRecorderCli(args, cb) {
+    if (!cpm || !L) return cb(new Error("Node is not available in this panel"));
+    var cfg = L.readConfig(), bridge = L.findBridge(cs.getSystemPath(SystemPath.EXTENSION), cfg), node = L.findNode(cfg);
+    if (!bridge) return cb(new Error("bridge folder not found (run: node mcp-server/recorder.js config)"));
+    if (!node) return cb(new Error("node not found (run: node mcp-server/recorder.js config)"));
+    cpm.execFile(node, [pathm.join(bridge, "recorder.js")].concat(args), { cwd: bridge, timeout: 60000, maxBuffer: 4 * 1024 * 1024 }, function (err, stdout) {
+      var out = null;
+      try { out = JSON.parse(stdout); } catch (e) {}
+      if (out && out.error) return cb(new Error(out.error));
+      if (!out) return cb(err || new Error("no answer from recorder.js"));
+      cb(null, out);
+    });
+  }
+
+  function showSummary(sm) {
+    if (!sm) { jToday.textContent = "-"; jChain.textContent = "-"; return; }
+    var o = sm.byOrigin || {};
+    jToday.textContent = sm.decisionsToday + " decisions" + (sm.decisionsToday ? " (" + (o.not_via_bridge || 0) + " no bridge AI, " + (o.via_bridge_ai || 0) + " AI via bridge, " + (o.unresolved || 0) + " unresolved)" : "");
+    var c = sm.chain;
+    jChain.textContent = !c ? "-" : c.ok ? "ok" + (c.lines ? " (" + c.lines + " lines)" : "") : "BROKEN" + (c.firstBroken ? " at line " + c.firstBroken.line : "") + (c.error ? ": " + c.error : "");
+    jChain.style.color = c && !c.ok ? "#ff8080" : "";
+  }
+
+  function askProject(cb) {
+    cs.evalScript("getStatus()", function (res) {
+      var p = null;
+      try { var o = JSON.parse(res); p = o && o.project && o.project.path ? o.project.name : null; } catch (e) {}
+      cb(p);
+    });
+  }
+
+  function refreshJournal() {
+    if (!L) { jText.textContent = "Journal: panel files incomplete (js/locate.js)"; return; }
+    var st = L.readStatus(), off = L.isOff(), now = Date.now();
+    var light = L.lightState(st, now, off);
+    jLight.className = "light " + light.color;
+    jText.textContent = light.text;
+    jOn.checked = !off;
+    askProject(function (project) {
+      currentProject = project;
+      var sameProject = st && st.summary && project && st.project === project;
+      if (light.color === "green" && sameProject) { showSummary(st.summary); return; }
+      if (!project) { if (!(st && st.summary)) showSummary(null); else showSummary(st.summary); return; }
+      if (summaryBusy || now - lastSummaryRun < 60000) return;
+      summaryBusy = true; lastSummaryRun = now;
+      runRecorderCli(["summary", "--project", project], function (err, sm) {
+        summaryBusy = false;
+        if (err) { jToday.textContent = "-"; jChain.textContent = err.message.slice(0, 120); return; }
+        showSummary(sm);
+      });
+    });
+  }
+
+  jOn.addEventListener("change", function () {
+    if (!L) return;
+    var off = L.setOff(!jOn.checked);
+    log("recorder " + (off ? "off" : "on"));
+    refreshJournal();
+  });
+
+  jExport.addEventListener("click", function () {
+    jExport.disabled = true; jExportMsg.textContent = "Exporting...";
+    askProject(function (project) {
+      var args = ["cuesheet"];
+      if (project) args.push("--project", project);
+      runRecorderCli(args, function (err, r) {
+        jExport.disabled = false;
+        if (err) { jExportMsg.textContent = err.message.slice(0, 160); log("cue sheet: " + err.message); return; }
+        jExportMsg.textContent = r.decisions + " decisions, " + (r.chain && r.chain.ok ? "chain ok" : "chain NOT ok");
+        log("cue sheet: " + r.html);
+        var dir = pathm.dirname(r.html);
+        try {
+          if (process.platform === "win32") cpm.execFile("explorer", [dir]);
+          else cpm.execFile("open", [dir]);
+        } catch (e) { log("open folder: " + e.message); }
+      });
+    });
+  });
+
+  setInterval(refreshJournal, 20000);
+  setTimeout(refreshJournal, 1500);
 
   loadHostAndConnect();
 })();

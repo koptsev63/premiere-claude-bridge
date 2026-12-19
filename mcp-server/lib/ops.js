@@ -9,6 +9,7 @@ import { isAbsolute, basename, resolve } from "node:path";
 import * as J from "./seq.js";
 import { gate, runFix, shellLine, MIN_FREE_BYTES } from "./mediagate.js";
 import { diagnose, rememberBaseline } from "./dialog.js";
+import { writeCueSheet } from "./cuesheet.js";
 
 export class BridgeError extends Error {
   constructor(data) {
@@ -268,19 +269,28 @@ export const SNAPSHOT_LIMIT_MS = 20_000;
 
 // The script stops itself at limitMs; the wait here is longer, so the bridge
 // never gives up on a script that is still running.
-export async function journalSnapshot(run, { dir, note, source = "live", limitMs = SNAPSHOT_LIMIT_MS } = {}) {
+export async function journalSnapshot(run, { dir, note, source = "live", limitMs = SNAPSHOT_LIMIT_MS, recorder } = {}) {
   const asked = new Date();
-  let res = await run(J.snapshotJsx({ limitMs }), { timeoutMs: Math.max(IMPORT_TIMEOUT_MS, limitMs + 30_000) });
+  const res = await run(J.snapshotJsx({ limitMs }), { timeoutMs: Math.max(IMPORT_TIMEOUT_MS, limitMs + 30_000) });
+  return recordLiveSnapshot(res, { dir, note, source, limitMs, recorder, asked });
+}
+
+// Sources that read the timeline as it is now (the bridge, the headless recorder).
+const LIVE_SOURCES = new Set(["live", "recorder"]);
+
+// The answer of a snapshotJsx read, into the journal. Shared by journalSnapshot
+// and the headless recorder (lib/recorder.js), which makes the read itself.
+export function recordLiveSnapshot(res, { dir, note, source = "live", limitMs = SNAPSHOT_LIMIT_MS, recorder, asked = new Date(), root } = {}) {
   if (typeof res === "string") { try { res = JSON.parse(res); } catch {} }
   if (res && res.error === "snapshot over the limit") throw snapshotOverLimit(limitMs, res.rows);
   const snap = must(res, "journal snapshot");
   snap.t = new Date().toISOString();
   snap.source = source;
   if (note) snap.note = note;
-  const d = dir || JR.journalDir(snap.project);
-  const r = JR.record(d, snap, { source });
+  const d = dir || JR.journalDir(snap.project, root);
+  const r = JR.record(d, snap, { source }, { recorder });
   // Nothing changed: the timeline equalled the last snapshot when this read was asked for (lib/origin.js markVerified).
-  if (!r.saved && source === "live") { try { const latest = JR.latestSnapshot(d); if (latest && latest.hash === r.hash) markVerified(d, latest.t, asked); } catch {} }
+  if (!r.saved && LIVE_SOURCES.has(source)) { try { const latest = JR.latestSnapshot(d); if (latest && latest.hash === r.hash) markVerified(d, latest.t, asked); } catch {} }
   return { dir: d, project: snap.project, sequences: snap.sequences.length, ...r, diff: r.diff ? summarizeDiff(JR.attributeDiff(d, r.diff, snap.project)) : null };
 }
 
@@ -339,26 +349,48 @@ export function journalDiff({ dir, project, a, b } = {}) {
 export function journalList({ dir, project } = {}) {
   const d = dir || (project ? JR.journalDir(project) : null);
   if (!d) throw new BridgeError("journal ls: dir or project is required");
-  return { dir: d, snapshots: JR.listSnapshots(d).map((f) => { const s = JR.loadSnapshot(f); return { file: f, t: s.t, source: s.source, sequences: s.sequences.length }; }), events: JR.readEvents(d).length };
+  return { dir: d, snapshots: JR.listSnapshots(d).map((f) => { const s = JR.loadSnapshot(f); return { file: f, t: s.t, source: s.source, sequences: s.sequences.length }; }), events: JR.readDecisions(d).length };
+}
+
+// The hash chain of events.jsonl and events.origin.jsonl (lib/chain.js). No
+// dir or project: every journal under the journal root.
+export function journalVerify({ dir, project, root = JR.JOURNAL_ROOT } = {}) {
+  const d = dir || (project ? JR.journalDir(project, root) : null);
+  if (d) return JR.verify(d);
+  let names = [];
+  try { names = readdirSync(root).filter((n) => { try { return statSync(pjoin(root, n)).isDirectory(); } catch { return false; } }); } catch {}
+  const journals = names.sort().map((n) => JR.verify(pjoin(root, n)));
+  return { root, ok: journals.every((j) => j.ok), journals };
+}
+
+// The AI cue sheet (lib/cuesheet.js): CSV and printable HTML of the journal's
+// decisions with their origin. A record of what was observed, not a proof.
+export function journalCueSheet({ dir, project, seq, from, to, out, fullPaths, root = JR.JOURNAL_ROOT, now } = {}) {
+  const d = dir || (project ? JR.journalDir(project, root) : null);
+  if (!d) throw new BridgeError("journal cuesheet: dir or project is required");
+  for (const [k, v] of [["from", from], ["to", to]]) if (v && Number.isNaN(Date.parse(v))) throw new BridgeError(`journal cuesheet: --${k} is not a date: ${v}`);
+  if (!existsSync(d)) throw new BridgeError(`journal cuesheet: no journal at ${d}`);
+  return writeCueSheet(d, { seq: seq || null, from: from || null, to: to || null, fullPaths: !!fullPaths, ...(out ? { out } : {}), ...(now ? { now } : {}) });
 }
 
 // Poll: a snapshot every `everySec` while Premiere answers, plus one on
 // each save of the project file. Stops on `stop()` or after `maxMinutes`.
 export async function journalWatch(run, { dir, everySec = 120, maxMinutes = 0, onEvent, log } = {}) {
   const start = Date.now();
+  const recorder = JR.startRecorder({ kind: "watch", everySec }); // coverage: this watch is a recorder
   let lastMtime = null, polls = 0, saved = 0, events = 0, projectPath = null, d = dir;
   const say = (m) => { if (log) log(m); };
   while (true) {
     polls++;
     try {
-      const r = await journalSnapshot(run, { dir: d, source: "live" });
+      const r = await journalSnapshot(run, { dir: d, source: "live", recorder });
       d = r.dir;
       if (r.saved) { saved++; events += r.events; say(`snapshot ${r.file.split("/").pop()} (+${r.events} decisions)`); if (onEvent) onEvent(r); }
       const p = must(await run("return app.project ? app.project.path : null;", { timeoutMs: 8000 }), "path");
       if (typeof p === "string") {
         projectPath = p;
         const mt = JR.fileMtime(p);
-        if (mt && lastMtime && mt > lastMtime) { say(`project saved at ${mt.toISOString()}`); const rs = await journalSnapshot(run, { dir: d, source: "on-save" }); if (rs.saved) { saved++; events += rs.events; } }
+        if (mt && lastMtime && mt > lastMtime) { say(`project saved at ${mt.toISOString()}`); const rs = await journalSnapshot(run, { dir: d, source: "on-save", recorder }); if (rs.saved) { saved++; events += rs.events; } }
         lastMtime = mt;
       }
     } catch (e) {

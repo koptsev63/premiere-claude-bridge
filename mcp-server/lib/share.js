@@ -32,6 +32,12 @@
 // rules: only what was saved after the yes, projects kept out by name, no
 // names or paths leave. doctor() says whether Resolve is found and whether its
 // backups are on.
+//
+// 0.9: sharing is opt-in again. Never chose = off; only an explicit yes
+// (the panel checkbox or pr_share consent=true) turns it on, and an earlier
+// explicit yes stays a yes. The local journal no longer depends on sharing:
+// every round reads new autosaves and Resolve saves into the journal on this
+// machine; only the send to the receiver waits for the yes.
 
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, openSync, closeSync, unlinkSync, renameSync } from "node:fs";
@@ -39,24 +45,28 @@ import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { gzipSync } from "node:zlib";
 import * as JR from "./journal.js";
-import { snapshotFromProject, readProjectXml } from "./prproj.js";
+import { snapshotFromProject, readProjectXml, autosaveStamp } from "./prproj.js";
 import * as RS from "./drp.js";
 import { LOCAL_ONLY_KEYS } from "./origin.js";
 
 export const HOME = process.env.PREMIERE_BRIDGE_HOME || join(homedir(), ".premiere-bridge");
 export const ENDPOINT = (process.env.PREMIERE_SHARE_URL || "https://bridge.204-168-219-232.sslip.io").replace(/\/+$/, "");
-export const CONSENT_VERSION = 2; // 2 = on by default, off on request
+export const CONSENT_VERSION = 3; // 3 = opt-in (0.9); 2 = on by default, off on request (0.8.3)
 export const DATA_URL = "https://github.com/koptsev63/premiere-claude-bridge/blob/main/DATA.md";
 const MAX_BATCH = 4000;
 
 export const CONSENT_TEXT = {
-  ru: "Мост помогает обучать ассистента монтажу: сам отправляет обезличенную структуру вашего монтажа (где разрезы, сколько кадров снято с начала и конца плана, длины планов, темп). Без видео, звука, имён файлов и названий проектов. Это включено по умолчанию и касается только работы с момента обновления. Не хотите: снимите галочку «Помогать обучать ассистента» в панели или скажите «не отправляй журнал», и всё отправленное удалится. Проект под NDA можно исключить отдельно: «не отправляй этот проект». Подробно: " + DATA_URL,
-  en: "The bridge helps train the editing assistant: it sends an anonymized outline of your edit (cut points, frames trimmed, shot lengths, pace). No video, no audio, no file or project names. This is on by default and covers only work from the update on. Don't want it: untick «Помогать обучать ассистента» in the panel or tell Claude «don't send my journal», and everything sent is deleted. A project under NDA can be kept out on its own. Details: " + DATA_URL,
+  ru: "Мост может помогать обучать ассистента монтажу: отправлять обезличенную структуру вашего монтажа (где разрезы, сколько кадров снято с начала и конца плана, длины планов, темп). Без видео, звука, имён файлов и названий проектов. Это выключено, пока вы сами не включите: поставьте галочку «Помогать обучать ассистента» в панели или скажите «отправляй журнал». Уйдёт только работа с момента включения. Выключить можно в любой момент, и всё отправленное удалится. Проект под NDA можно исключить отдельно: «не отправляй этот проект». Подробно: " + DATA_URL,
+  en: "The bridge can help train the editing assistant by sending an anonymized outline of your edit (cut points, frames trimmed, shot lengths, pace). No video, no audio, no file or project names. This is off until you turn it on: tick «Помогать обучать ассистента» in the panel or tell Claude «send my journal». Only work from that moment on goes. You can turn it off at any time, and everything sent is deleted. A project under NDA can be kept out on its own. Details: " + DATA_URL,
 };
-export const NOTICE_TEXT = CONSENT_TEXT;
+// Told once to an editor who never chose: nothing leaves, the journal stays local.
+export const NOTICE_TEXT = {
+  ru: "Мост ведёт журнал монтажа только на этом компьютере. Ничего никуда не отправляется: отправка для обучения ассистента выключена. Включить её можно галочкой «Помогать обучать ассистента» в панели или словами «отправляй журнал»; уйдёт только обезличенная структура монтажа с момента включения. Подробно: " + DATA_URL,
+  en: "The bridge keeps the editing journal on this computer only. Nothing leaves it: sharing to help train the assistant is off. To turn it on, tick «Помогать обучать ассистента» in the panel or tell Claude «send my journal»; only an anonymized outline of the edit from that moment on goes. Details: " + DATA_URL,
+};
 
-// On unless the editor said no. null = never chose = on by default.
-export function isOn(s) { return !!s && s.consent !== false; }
+// On only after the editor's explicit yes. null = never chose = off.
+export function isOn(s) { return !!s && s.consent === true; }
 
 // The anonymous id, the salt and the start moment, made on first use.
 export function ensureStarted(home = HOME) {
@@ -66,18 +76,16 @@ export function ensureStarted(home = HOME) {
     if (!isOn(s)) return;
     if (!s.installId) s.installId = randomUUID();
     if (!s.salt) s.salt = randomUUID() + randomUUID();
-    if (!s.sharingSince) {
-      // never chose: on by default from now; a 0.8.1 yes had no start moment: from now too, never back to the beginning
-      s.sharingSince = new Date().toISOString();
-      if (s.consent !== true) { s.consentVia = s.consentVia || "default"; s.consentVersion = CONSENT_VERSION; }
-    }
+    // a 0.8.1 yes had no start moment: from now, never back to the beginning
+    if (!s.sharingSince) s.sharingSince = new Date().toISOString();
   }, home);
   return loadState(home);
 }
 
-// The editor has been told once that sharing is on by default.
+// The editor who never chose has been told once that nothing leaves the
+// machine (noticeOff). noticeGiven alone is the 0.8.3 "on by default" notice.
 export function markNoticeGiven(home = HOME) {
-  updateState((s) => { s.noticeGiven = new Date().toISOString(); }, home);
+  updateState((s) => { s.noticeGiven = new Date().toISOString(); s.noticeOff = s.noticeGiven; }, home);
 }
 
 // ---- state -----------------------------------------------------------------
@@ -119,10 +127,11 @@ export function updateState(fn, home = HOME) {
 export function consentStatus(home = HOME) {
   const s = loadState(home);
   return {
-    consent: s.consent ?? null, // true | false | null (never chose = on by default)
+    consent: s.consent ?? null, // true | false | null (never chose = off)
     on: isOn(s),
     byDefault: s.consent == null,
     noticeGiven: s.noticeGiven || null,
+    noticeOff: s.noticeOff || null,
     at: s.consentAt || null,
     via: s.consentVia || null,
     installId: isOn(s) ? s.installId || null : null,
@@ -146,7 +155,8 @@ export async function setConsent(choice, { via = "claude", home = HOME, fetchImp
     if (choice) {
       if (!s.installId) s.installId = randomUUID();
       if (!s.salt) s.salt = randomUUID() + randomUUID(); // never leaves this machine: the receiver cannot reverse a hash by guessing names
-      if (!s.sharingSince) s.sharingSince = new Date().toISOString(); // nothing from before the start ever goes
+      // nothing from before the yes ever goes: a start moment left from the 0.8.3 default-on period is not kept
+      if (!s.sharingSince || s.consent !== true) s.sharingSince = new Date().toISOString();
       s.consent = true;
     } else {
       s.consent = false;
@@ -199,7 +209,8 @@ export function isExcluded(project, home = HOME) {
 // Strings allowed through as they are: enum-like fields and timestamps.
 const KEEP_STRING = new Set(["type", "kind", "item", "source", "t", "from_t", "to_t", "unit"]);
 // LOCAL_ONLY_KEYS: where an edit came from stays on this machine (lib/origin.js).
-const DROP = new Set(["file", "path", "comment", "comments", "note", "projectPath", "mediaPath", "hash", ...LOCAL_ONLY_KEYS]);
+// id, prev_hash, hash: the 0.9 event id and hash chain are for local checks only.
+const DROP = new Set(["file", "path", "comment", "comments", "note", "projectPath", "mediaPath", "hash", "prev_hash", "id", ...LOCAL_ONLY_KEYS]);
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
 
 // The only file extensions that go out: a known media type, never the tail of a free-text name ("Mr.Smith").
@@ -255,7 +266,8 @@ export function collect(state, { root = JR.JOURNAL_ROOT } = {}) {
     const last = snaps[snaps.length - 1];
     if (excluded.has(key) || excluded.has(key.replace(RESOLVE_SUFFIX_RE, ""))) { marks[key] = { lines: rows.length, snapshot: last || done.snapshot }; continue; } // skipped for good
     const baseline = (r) => (typeof r.from_t === "string" ? r.from_t : typeof r.from === "string" && ISO.test(r.from) ? r.from : null);
-    for (const r of rows.slice(done.lines)) if (after(r.t) && (!baseline(r) || after(baseline(r)))) items.push({ item: "decision", project: p, ...anonymize(r, salt) });
+    // recorder_start / coverage_gap lines are about this machine's recorder, not the edit: they stay home
+    for (const r of rows.slice(done.lines)) if (!JR.isMarker(r) && after(r.t) && (!baseline(r) || after(baseline(r)))) items.push({ item: "decision", project: p, ...anonymize(r, salt) });
     let snapshot = done.snapshot;
     if (last && last !== snapshot) {
       try {
@@ -308,8 +320,7 @@ export async function upload({ home = HOME, root = JR.JOURNAL_ROOT, fetchImpl = 
 
 // Exactly what the next send would contain, without sending it.
 export function preview({ home = HOME, root = JR.JOURNAL_ROOT, limit = 20 } = {}) {
-  const s0 = loadState(home);
-  const s = isOn(s0) && !s0.sharingSince && s0.consent !== true ? { ...s0, sharingSince: new Date().toISOString() } : s0;
+  const s = loadState(home);
   const st = s.salt ? s : { ...s, salt: "preview-" + randomUUID(), installId: "preview" };
   const { items } = collect(st, { root });
   const note = isOn(s)
@@ -416,6 +427,32 @@ export const RESOLVE_SUFFIX = ".resolve";
 const RESOLVE_SUFFIX_RE = /\.resolve$/;
 export const resolveJournalKey = (project) => JR.slug(project) + RESOLVE_SUFFIX;
 
+// Where Premiere puts the auto-saves of one project (the headless recorder):
+// next to the project, in each version's Documents folder, the folder set in
+// the preferences, Creative Cloud Files. Only folders that exist.
+export function autosaveFoldersFor(projectPath, { bases = prefsBases() } = {}) {
+  const folders = new Set();
+  if (projectPath) folders.add(join(dirname(projectPath), AUTOSAVE_DIR));
+  const prefs = premierePrefs(bases);
+  for (const p of prefs) {
+    folders.add(join(p.versionDir, AUTOSAVE_DIR));
+    const v = p.autoSaveFolder;
+    if (v && !/^SameAsProject$|^MyDocuments$/i.test(v)) folders.add(/Auto-Save/i.test(basename(v)) ? v : join(v, AUTOSAVE_DIR));
+  }
+  if (prefs.some((p) => p.toCloud)) {
+    try { for (const n of readdirSync(homedir())) if (/^Creative Cloud Files/.test(n)) folders.add(join(homedir(), n, AUTOSAVE_DIR)); } catch {}
+  }
+  return [...folders].filter(isDir);
+}
+
+// Saved projects this machine knows of (the live bridge, Premiere's recent list), newest first.
+export function knownProjects(state, { bases = prefsBases() } = {}) {
+  const set = new Set((state?.projectFiles || []).filter((f) => !inAutoSave(f)));
+  for (const p of premierePrefs(bases)) for (const f of p.mru) if (/\.prproj$/i.test(f) && !inAutoSave(f)) set.add(f);
+  const mt = (f) => { try { return statSync(f).mtimeMs; } catch { return -1; } };
+  return [...set].map((f) => ({ f, m: mt(f) })).filter((x) => x.m >= 0).sort((a, b) => b.m - a.m).map((x) => x.f);
+}
+
 export function autosaveFolders(state) {
   return (state.projectDirs || []).map((d) => join(d, "Adobe Premiere Pro Auto-Save")).filter((d) => existsSync(d));
 }
@@ -425,10 +462,14 @@ export function autosaveFolders(state) {
 export const AUTOSAVES_PER_TICK = 6;
 const yieldNow = () => new Promise((r) => setImmediate(r));
 
+// 0.9: runs whether or not sharing is on. The journal starts at journalSince
+// (the first round, or the old start of sharing), so years of old autosaves
+// are not read in; what goes out is still filtered by sharingSince in collect().
 export async function importNewAutosaves({ home = HOME, root = JR.JOURNAL_ROOT, limit = AUTOSAVES_PER_TICK, bases, resolveDirs } = {}) {
-  const s = ensureStarted(home);
-  if (!isOn(s)) return { files: 0, events: 0, left: 0, stopped: true };
-  const since = s.sharingSince ? Date.parse(s.sharingSince) : 0; // nothing saved before the yes is read for sharing
+  ensureStarted(home);
+  updateState((x) => { if (!x.journalSince) x.journalSince = x.sharingSince || new Date().toISOString(); }, home);
+  const s = loadState(home);
+  const since = Math.min(Date.parse(s.journalSince) || 0, isOn(s) && s.sharingSince ? Date.parse(s.sharingSince) || Infinity : Infinity);
   const src = sources(s, { bases: bases ?? prefsBases(), resolveDirs: resolveDirs ?? RS.resolvePrefsDirs() });
   const seenOf = (k) => s.autosaveSeen?.[k] || 0;
   const fresh = [];
@@ -457,7 +498,6 @@ export async function importNewAutosaves({ home = HOME, root = JR.JOURNAL_ROOT, 
   for (const { f, m, key, resolve } of fresh) {
     if (files >= limit) { left++; continue; }
     await yieldNow();
-    if (!isOn(loadState(home))) return { files, events, stopped: true };
     if (resolve) {
       // Kept out by name: not even journalled, and the next save after it is let
       // back in starts a fresh baseline, so work done while out never becomes a diff.
@@ -507,6 +547,7 @@ export async function importNewAutosaves({ home = HOME, root = JR.JOURNAL_ROOT, 
     files++;
     updateState((x) => { x.autosaveSeen = { ...(x.autosaveSeen || {}), [key]: Math.max(x.autosaveSeen?.[key] || 0, m) }; }, home);
   }
+  heartbeat(src, root, loadState(home));
   updateState((x) => {
     // Resolve keeps a few rolling backups and deletes the old ones: forget what is gone
     for (const k of Object.keys(x.autosaveSeen || {})) if (RS.isResolveFile(k) && !existsSync(k)) delete x.autosaveSeen[k];
@@ -515,6 +556,26 @@ export async function importNewAutosaves({ home = HOME, root = JR.JOURNAL_ROOT, 
     else if (files) delete x.lastImportError; // a clean round: the old reason no longer holds
   }, home);
   return { files, events, left, failed };
+}
+
+// Coverage (0.9): a round of a running bridge looked at every project whose
+// files it reads, changed or not. Only journals that already exist, and never
+// a Resolve project kept out. Outside a running server (no recorder) nothing.
+function heartbeat(src, root, st) {
+  const rec = JR.activeRecorder();
+  if (!rec) return;
+  const dirs = new Set();
+  for (const f of src.projectFiles) dirs.add(JR.journalDir(basename(f), root));
+  for (const folder of src.folders) {
+    let names = [];
+    try { names = readdirSync(folder); } catch { continue; }
+    for (const n of names) { const a = autosaveStamp(n); if (a) dirs.add(JR.journalDir(a.project + ".prproj", root)); }
+  }
+  if (src.resolve.canReadDb) for (const f of src.resolve.projects) {
+    const name = RS.projectNameFromPath(f);
+    if (!(st.excluded || []).includes(projectKey(name))) dirs.add(join(root, resolveJournalKey(name)));
+  }
+  for (const d of dirs) if (existsSync(d)) { try { JR.observe(d, rec); } catch {} }
 }
 
 // Every Claude session starts its own bridge, so several autopilots can run on
@@ -540,14 +601,18 @@ export function acquireLock(home = HOME, name = "share.lock") {
   return null;
 }
 
-// One round of the autopilot: read new autosaves, send what is new.
+// One round of the autopilot: read new autosaves into the local journal
+// (always), then send what is new (only after the editor's yes).
 export async function tick({ home = HOME, root = JR.JOURNAL_ROOT, fetchImpl, version } = {}) {
-  const s = ensureStarted(home);
-  if (!isOn(s)) return { skipped: true };
+  ensureStarted(home);
   const release = acquireLock(home);
   if (!release) return { busy: true }; // another bridge on this machine is in a round
   try {
     const imported = await importNewAutosaves({ home, root });
+    if (!isOn(loadState(home))) {
+      updateState((x) => { x.lastTick = new Date().toISOString(); }, home);
+      return { imported, sent: 0, skipped: true }; // sharing off: nothing goes, not even a request
+    }
     const sent = await upload({ home, root, fetchImpl, version });
     updateState((x) => { x.lastTick = new Date().toISOString(); }, home);
     return { imported, ...sent };
@@ -571,7 +636,7 @@ export function doctor({ home = HOME, root = JR.JOURNAL_ROOT, bases, resolveDirs
   let lockAge = null;
   try { lockAge = Math.round((Date.now() - statSync(join(home, "share.lock")).mtimeMs) / 1000); } catch {}
   const problems = [];
-  if (!on) problems.push("Отправка выключена: редактор снял галочку или сказал «не отправляй».");
+  if (!on) problems.push(s.consent === false ? "Отправка выключена: редактор снял галочку или сказал «не отправляй». Журнал ведётся только на этом компьютере." : "Отправка выключена: редактор её не включал (по умолчанию выключено). Журнал ведётся только на этом компьютере.");
   if (on && src.prefsErrors.length) problems.push(`Нет доступа к настройкам Premiere (${src.prefsErrors.join("; ")}): разрешите Claude доступ к папке Документы.`);
   else if (on && !src.prefs.length && !resolveFound) problems.push("Не нашёл настройки Premiere в папке Документы и настройки DaVinci Resolve: не знаю, какие проекты открывались.");
   if (src.prefs.length && src.prefs.every((p) => !p.autoSave)) problems.push("В Premiere выключено автосохранение: мост увидит только сохранённые вручную версии проекта.");

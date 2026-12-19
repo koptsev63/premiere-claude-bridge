@@ -45,7 +45,10 @@
  *   journal watch [--every 120] [--minutes N]   keep snapshotting while Premiere runs (+ one per save)
  *   journal import <folder|file.prproj ...>     read Premiere Auto-Save files into the journal
  *   journal diff | ls | report [--md]           decisions between snapshots; the hand report
- *   share status | on | off | preview | send | doctor   help train the assistant (on by default, off on request); doctor = why nothing went
+ *   journal verify [project] [--dir D]          check the journal's hash chain (all journals if none given)
+ *   journal cuesheet [project] [--seq name] [--from ISO] [--to ISO] [--out dir] [--full-paths]
+ *                                               AI cue sheet: CSV + printable HTML record of edit decisions and their origin
+ *   share status | on | off | preview | send | doctor   help train the assistant (off unless the editor opts in; the local journal runs either way); doctor = why nothing went
  *   share exclude|include [project]             keep a project out of sharing (NDA); default: the open one
  *   update [--check]                             pull the latest bridge (what «обнови мост» does)
  * Sequences are named by exact name or sequenceID; items by nodeId, absolute path or name.
@@ -287,7 +290,12 @@ export async function typed(cmd, argv) {
       if (sub === "diff") return ops.journalDiff({ ...where, a: rest[0], b: rest[1] });
       if (sub === "ls") return ops.journalList(where);
       if (sub === "report") { const r = ops.journalReport({ ...where, markdown: !!opts.md }); if (opts.md) { console.log(r.markdown); return { dir: r.dir, printed: true }; } return r; }
-      throw new Error("journal: snapshot | watch | import | diff | ls | report");
+      if (sub === "verify") return ops.journalVerify({ dir: opts.dir, project: opts.project || rest[0] });
+      if (sub === "cuesheet") {
+        const fp = opts.fullPaths; // a flag: a word after it is the project, not its value
+        return ops.journalCueSheet({ dir: opts.dir, project: opts.project || rest[0] || (typeof fp === "string" ? fp : undefined), seq: opts.seq, from: opts.from, to: opts.to, out: opts.out ? path.resolve(opts.out) : undefined, fullPaths: !!fp });
+      }
+      throw new Error("journal: snapshot | watch | import | diff | ls | report | verify | cuesheet");
     }
     case "share": {
       const sub = argv[0] || "status";

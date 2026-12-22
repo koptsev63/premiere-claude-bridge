@@ -18,7 +18,7 @@ It works on a film that is already edited. Nothing has to be installed from day 
 ## Already checked
 
 - The editor's journal: 100 real auto-saves of four projects, 3811 decisions, and live on an open project.
-- The director's own teaser project (Premiere 26): 20 auto-saves from 9 Sep to 6 Oct 2026, 29 sequences, 847 decisions rebuilt in about 7 seconds. With agent logs, 373 of them fall in windows where a Claude Code session called editing tools (time match only).
+- The director's own teaser project (Premiere 26): 20 auto-saves from 9 Sep to 6 Oct 2026, 29 sequences, 847 decisions rebuilt in about 7 seconds. With agent logs, 771 of them fall in windows where a Claude Code session called editing tools (time match only): 392 in windows of an hour or less, 379 in longer ones.
 - A whole Auto-Save folder: 107 auto-saves of 18 projects in about 50 seconds, including 18 GB of agent logs.
 - DaVinci Resolve 21: five saved versions of one episode project merged into one history (4 decisions).
 - 119 OpenTimelineIO files with 13,238 clips read back by opentimelineio 0.18.1.

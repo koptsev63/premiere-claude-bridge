@@ -173,7 +173,7 @@ Anyone can edit the metadata of an `.otio` file. The `--check` command compares 
 - File names and sequence names are copied into the record as they are.
 - Tested on macOS.
 
-Checked so far: the director's own teaser project (Premiere 26), 20 auto-saves from 9 Sep to 6 Oct 2026, 29 sequences, 847 decisions in about 7 seconds; with agent logs, 373 of them fall in windows where a Claude Code session called editing tools (time match only). A whole Auto-Save folder of 107 auto-saves of 18 projects was read in about 50 seconds, including 18 GB of agent logs. On Resolve 21, five saved versions of one episode project merged with `--as` gave 4 decisions. 119 OTIO files with 13,238 clips were read back by opentimelineio 0.18.1.
+Checked so far: the director's own teaser project (Premiere 26), 20 auto-saves from 9 Sep to 6 Oct 2026, 29 sequences, 847 decisions in about 7 seconds; with agent logs, 771 of them fall in windows where a Claude Code session called editing tools (time match only): 392 in windows of an hour or less, 379 in longer ones. A whole Auto-Save folder of 107 auto-saves of 18 projects was read in about 50 seconds, including 18 GB of agent logs. On Resolve 21, five saved versions of one episode project merged with `--as` gave 4 decisions. 119 OTIO files with 13,238 clips were read back by opentimelineio 0.18.1.
 
 ## Next step (not done)
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.0.0] - Unreleased
+## [1.0.0] - 2026-12-22
 
 An open, vendor-neutral record of AI participation in editing, for producers,
 funds, festivals and insurers. It is made for a film that is already edited,
@@ -89,13 +89,13 @@ from its saved states. The assistant editor stays as it was.
 
 Checked on the director's own teaser project (Premiere 26): 20 auto-saves
 from 9 Sep to 6 Oct 2026, 29 sequences, 847 decisions in about 7 s; with
-agent logs, 373 of them in windows where a Claude Code session called
-editing tools (time match only). A whole Auto-Save folder of 107 auto-saves
+agent logs, 771 of them in windows where a Claude Code session called
+editing tools (time match only; 392 strong, 379 weak). A whole Auto-Save folder of 107 auto-saves
 of 18 projects read in about 50 s including 18 GB of agent logs. Resolve 21:
 five saved versions of one episode project merged with `--as`, 4 decisions.
 267 JavaScript tests pass, Python core tests pass.
 
-## [0.9.0] - Unreleased
+## [0.9.0] - released as part of 1.0.0
 
 Nothing leaves the machine unless the editor opts in, and the local journal
 runs regardless of sharing.

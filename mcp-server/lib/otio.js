@@ -70,10 +70,12 @@ function trackOf(t, kind, fps, seq, decisions, mediaFps) {
     if (ds.length) meta.last_origin = ds[ds.length - 1].origin;
     if (c.reverse) meta.reverse = true;
     const speed = c.inPoint == null || c.end === c.start ? 1 : (c.outPoint - c.inPoint) / (c.end - c.start);
+    // A source start before the media's first frame goes to zero; the frame as read stays in the metadata.
+    if (inF < 0) meta.source_start_frame = inF;
     if (Math.abs(speed - 1) > 0.02) meta.speed = Math.round(speed * 1000) / 1000;
     children.push({
       OTIO_SCHEMA: "Clip.2", name: c.name || "", enabled: true,
-      source_range: TR(inF, dur, fps),
+      source_range: TR(Math.max(0, inF), dur, fps),
       media_references: { DEFAULT_MEDIA: { OTIO_SCHEMA: "ExternalReference.1", name: c.name || "", available_range: null, available_image_bounds: null, metadata: {}, target_url: fileUrl(c.path) } },
       active_media_reference_key: "DEFAULT_MEDIA",
       effects: [], markers: [], metadata: { [NAMESPACE]: meta },

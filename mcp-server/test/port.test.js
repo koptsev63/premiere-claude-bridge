@@ -55,7 +55,7 @@ function fakePanel(port) {
   let ws = null, stopped = false;
   const connect = () => {
     if (stopped) return;
-    ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    ws = new WebSocket(`ws://127.0.0.1:${port}`, { origin: "file://" }); // as the CEP panel does
     ws.on("message", (data) => {
       const msg = JSON.parse(data.toString());
       const reply = (result) => { try { ws.send(JSON.stringify({ id: msg.id, ok: true, result })); } catch {} };
@@ -153,7 +153,7 @@ function tryConnect(port, origin) {
   });
 }
 
-test("only the panel (file://) or a local client without Origin may connect", async () => {
+test("only the panel (file://) may connect", async () => {
   const port = await freePort();
   await startBridge(port);
   await sleep(300);
@@ -161,5 +161,5 @@ test("only the panel (file://) or a local client without Origin may connect", as
   assert.equal(await tryConnect(port, "http://localhost:3000"), "refused 401");
   assert.equal(await tryConnect(port, "null"), "refused 401");
   assert.equal(await tryConnect(port, "file://"), "open");
-  assert.equal(await tryConnect(port, null), "open");
+  assert.equal(await tryConnect(port, null), "refused 401"); // a local script without an Origin
 });

@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- The panel port 9876 now accepts only the panel (Origin `file://`). Before,
+  a local program that sent no Origin could also connect, take the panel's
+  place and switch journal sharing on. This is not a password: a program on
+  the same computer can still write that Origin itself.
+
+### Fixed
+- OTIO export: a clip whose source starts before the media's first frame gets
+  a start of zero; the frame as read is kept in the clip's metadata
+  (`source_start_frame`).
+
 ## [1.0.0] - 2026-12-22
 
 An open, vendor-neutral record of AI participation in editing, for producers,

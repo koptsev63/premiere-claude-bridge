@@ -38,6 +38,16 @@
 // explicit yes stays a yes. The local journal no longer depends on sharing:
 // every round reads new autosaves and Resolve saves into the journal on this
 // machine; only the send to the receiver waits for the yes.
+//
+// 1.1: an editor who never chose is asked, once: a plain yes-or-no question
+// from Claude (pr_status askEditor) and the same question with two buttons in
+// the panel. No answer = off. The 1.0 notice only said that nothing leaves, so
+// an editor who heard it is still asked. A yes or a no given before is kept
+// and never asked about again. The yes now also covers one mark per decision:
+// was the edit made by an AI call through the bridge (via_bridge_ai,
+// not_via_bridge, unresolved). Only the label goes, never the reason, the
+// client, the model or the call. An editor who said yes before 1.1 agreed to
+// less, so their mark stays home (originSince is set only by a yes from 1.1 on).
 
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, openSync, closeSync, unlinkSync, renameSync } from "node:fs";
@@ -47,19 +57,25 @@ import { gzipSync } from "node:zlib";
 import * as JR from "./journal.js";
 import { snapshotFromProject, readProjectXml, autosaveStamp } from "./prproj.js";
 import * as RS from "./drp.js";
-import { LOCAL_ONLY_KEYS } from "./origin.js";
+import { LOCAL_ONLY_KEYS, ORIGINS } from "./origin.js";
 
 export const HOME = process.env.PREMIERE_BRIDGE_HOME || join(homedir(), ".premiere-bridge");
 export const ENDPOINT = (process.env.PREMIERE_SHARE_URL || "https://bridge.204-168-219-232.sslip.io").replace(/\/+$/, "");
-export const CONSENT_VERSION = 3; // 3 = opt-in (0.9); 2 = on by default, off on request (0.8.3)
+export const CONSENT_VERSION = 4; // 4 = opt-in with the origin mark (1.1); 3 = opt-in (0.9); 2 = on by default, off on request (0.8.3)
 export const DATA_URL = "https://github.com/koptsev63/premiere-claude-bridge/blob/main/DATA.md";
 const MAX_BATCH = 4000;
 
 export const CONSENT_TEXT = {
-  ru: "Мост может помогать обучать ассистента монтажу: отправлять обезличенную структуру вашего монтажа (где разрезы, сколько кадров снято с начала и конца плана, длины планов, темп). Без видео, звука, имён файлов и названий проектов. Это выключено, пока вы сами не включите: поставьте галочку «Помогать обучать ассистента» в панели или скажите «отправляй журнал». Уйдёт только работа с момента включения. Выключить можно в любой момент, и всё отправленное удалится. Проект под NDA можно исключить отдельно: «не отправляй этот проект». Подробно: " + DATA_URL,
-  en: "The bridge can help train the editing assistant by sending an anonymized outline of your edit (cut points, frames trimmed, shot lengths, pace). No video, no audio, no file or project names. This is off until you turn it on: tick «Помогать обучать ассистента» in the panel or tell Claude «send my journal». Only work from that moment on goes. You can turn it off at any time, and everything sent is deleted. A project under NDA can be kept out on its own. Details: " + DATA_URL,
+  ru: "Мост может помогать обучать ассистента монтажу: отправлять обезличенную структуру вашего монтажа (где разрезы, сколько кадров снято с начала и конца плана, длины планов, темп, какие правки сделал ИИ через мост). Без видео, звука, имён файлов и названий проектов. Это выключено, пока вы сами не включите: поставьте галочку «Помогать обучать ассистента» в панели или скажите «отправляй журнал». Уйдёт только работа с момента включения. Выключить можно в любой момент, и всё отправленное удалится. Проект под NDA можно исключить отдельно: «не отправляй этот проект». Подробно: " + DATA_URL,
+  en: "The bridge can help train the editing assistant by sending an anonymized outline of your edit (cut points, frames trimmed, shot lengths, pace, which edits were made by AI through the bridge). No video, no audio, no file or project names. This is off until you turn it on: tick «Помогать обучать ассистента» in the panel or tell Claude «send my journal». Only work from that moment on goes. You can turn it off at any time, and everything sent is deleted. A project under NDA can be kept out on its own. Details: " + DATA_URL,
 };
-// Told once to an editor who never chose: nothing leaves, the journal stays local.
+// Asked once of an editor who never chose. A question, not a notice: what goes,
+// what never goes, who gets it, how to take it back. Nothing goes without a yes.
+export const ASK_TEXT = {
+  ru: "Можно мосту учиться на том, как вы монтируете? Он будет отправлять обезличенную схему монтажа: где стоят склейки, на сколько кадров подрезаны планы, длины планов, темп и какие правки сделал ИИ через мост. Видео, звук, имена файлов и названия проектов не уходят. Отправляется только работа после вашего «да». Получает её автор моста Владимир Копцев, сервер в ЕС. Передумаете - скажите «не отправляй журнал», и всё отправленное удалится. Без вашего «да» ничего не уходит.",
+  en: "May the bridge learn from the way you edit? It would send an anonymized outline of your edit: where the cuts are, how many frames were trimmed, shot lengths, pace, and which edits were made by AI through the bridge. Video, audio, file names and project names never leave. Only work after your yes is sent. It goes to the bridge's author, Vladimir Koptsev, on a server in the EU. Change your mind and say \"don't send my journal\": everything sent is deleted. Without your yes nothing leaves.",
+};
+// The state in words, for an editor who has not answered: nothing leaves, the journal stays local.
 export const NOTICE_TEXT = {
   ru: "Мост ведёт журнал монтажа только на этом компьютере. Ничего никуда не отправляется: отправка для обучения ассистента выключена. Включить её можно галочкой «Помогать обучать ассистента» в панели или словами «отправляй журнал»; уйдёт только обезличенная структура монтажа с момента включения. Подробно: " + DATA_URL,
   en: "The bridge keeps the editing journal on this computer only. Nothing leaves it: sharing to help train the assistant is off. To turn it on, tick «Помогать обучать ассистента» in the panel or tell Claude «send my journal»; only an anonymized outline of the edit from that moment on goes. Details: " + DATA_URL,
@@ -86,6 +102,15 @@ export function ensureStarted(home = HOME) {
 // machine (noticeOff). noticeGiven alone is the 0.8.3 "on by default" notice.
 export function markNoticeGiven(home = HOME) {
   updateState((s) => { s.noticeGiven = new Date().toISOString(); s.noticeOff = s.noticeGiven; }, home);
+}
+
+// The question goes out through Claude once. Never to an editor who has answered.
+export function shouldAsk(home = HOME) {
+  const s = loadState(home);
+  return s.consent == null && !s.askedAt;
+}
+export function markAsked(home = HOME) {
+  updateState((s) => { s.askedAt = new Date().toISOString(); }, home);
 }
 
 // ---- state -----------------------------------------------------------------
@@ -132,6 +157,7 @@ export function consentStatus(home = HOME) {
     byDefault: s.consent == null,
     noticeGiven: s.noticeGiven || null,
     noticeOff: s.noticeOff || null,
+    askedAt: s.askedAt || null,
     at: s.consentAt || null,
     via: s.consentVia || null,
     installId: isOn(s) ? s.installId || null : null,
@@ -157,6 +183,8 @@ export async function setConsent(choice, { via = "claude", home = HOME, fetchImp
       if (!s.salt) s.salt = randomUUID() + randomUUID(); // never leaves this machine: the receiver cannot reverse a hash by guessing names
       // nothing from before the yes ever goes: a start moment left from the 0.8.3 default-on period is not kept
       if (!s.sharingSince || s.consent !== true) s.sharingSince = new Date().toISOString();
+      // the origin mark goes only for work after a yes that named it (1.1)
+      if (s.consent !== true || !s.originSince) s.originSince = new Date().toISOString();
       s.consent = true;
     } else {
       s.consent = false;
@@ -165,6 +193,7 @@ export async function setConsent(choice, { via = "claude", home = HOME, fetchImp
       s.sent = {};
       s.sentItems = 0;
       delete s.sharingSince;
+      delete s.originSince;
       delete s.lastImportError;
       s.lastError = null;
     }
@@ -208,13 +237,25 @@ export function isExcluded(project, home = HOME) {
 
 // Strings allowed through as they are: enum-like fields and timestamps.
 const KEEP_STRING = new Set(["type", "kind", "item", "source", "t", "from_t", "to_t", "unit"]);
-// LOCAL_ONLY_KEYS: where an edit came from stays on this machine (lib/origin.js).
+// LOCAL_ONLY_KEYS: never copied from a row. The one exception is made in
+// collect(): the bare origin label, after a yes that named it (originMark).
 // id, prev_hash, hash: the 0.9 event id and hash chain are for local checks only.
 const DROP = new Set(["file", "path", "comment", "comments", "note", "projectPath", "mediaPath", "hash", "prev_hash", "id", ...LOCAL_ONLY_KEYS]);
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
 
 // The only file extensions that go out: a known media type, never the tail of a free-text name ("Mr.Smith").
 const MEDIA_EXT = new Set("mov mp4 m4v mxf avi mkv webm mts m2ts braw r3d ari arx crm dng exr dpx tif tiff png jpg jpeg heic gif psd ai svg wav aif aiff mp3 m4a aac flac ogg caf bwf mpg mpeg prproj drp".split(" "));
+
+// One of the three labels as recorded with the event, or nothing. Never the
+// reason, the client, the model or the call; never a guess for a row without one.
+function originMark(state, r, recorded) {
+  const since = Date.parse(state.originSince || "") || 0;
+  if (!since || (Date.parse(r.t) || 0) < since) return {};
+  const base = Date.parse(r.from_t || (ISO.test(r.from) ? r.from : "")) || 0;
+  if (base && base < since) return {};
+  const o = recorded[r.id]?.origin;
+  return ORIGINS.includes(o) ? { origin: o } : {};
+}
 
 export function hashWith(salt) {
   return (v) => "h" + createHash("sha256").update(String(salt)).update("\u0000").update(String(v)).digest("hex").slice(0, 12);
@@ -266,8 +307,9 @@ export function collect(state, { root = JR.JOURNAL_ROOT } = {}) {
     const last = snaps[snaps.length - 1];
     if (excluded.has(key) || excluded.has(key.replace(RESOLVE_SUFFIX_RE, ""))) { marks[key] = { lines: rows.length, snapshot: last || done.snapshot }; continue; } // skipped for good
     const baseline = (r) => (typeof r.from_t === "string" ? r.from_t : typeof r.from === "string" && ISO.test(r.from) ? r.from : null);
+    const recorded = state.originSince ? JR.readPersistedOrigin(d) : {};
     // recorder_start / coverage_gap lines are about this machine's recorder, not the edit: they stay home
-    for (const r of rows.slice(done.lines)) if (!JR.isMarker(r) && after(r.t) && (!baseline(r) || after(baseline(r)))) items.push({ item: "decision", project: p, ...anonymize(r, salt) });
+    for (const r of rows.slice(done.lines)) if (!JR.isMarker(r) && after(r.t) && (!baseline(r) || after(baseline(r)))) items.push({ item: "decision", project: p, ...anonymize(r, salt), ...originMark(state, r, recorded) });
     let snapshot = done.snapshot;
     if (last && last !== snapshot) {
       try {
@@ -297,7 +339,7 @@ export async function upload({ home = HOME, root = JR.JOURNAL_ROOT, fetchImpl = 
     for (let i = 0; i < items.length; i += MAX_BATCH) {
       if (!stillYes()) break; // the editor said no while we were sending
       const batch = items.slice(i, i + MAX_BATCH);
-      const body = gzipSync(Buffer.from(JSON.stringify({ installId: id, bridgeVersion: version, consentVersion: s.consentVersion || CONSENT_VERSION, batch })));
+      const body = gzipSync(Buffer.from(JSON.stringify({ installId: id, bridgeVersion: version, consentVersion: s.consentVersion || 1, batch })));
       const res = await fetchImpl(`${ENDPOINT}/v1/journal`, { method: "POST", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body, signal: AbortSignal.timeout(20000) });
       if (!res.ok) throw new Error(`receiver answered ${res.status}`);
       sent += batch.length;

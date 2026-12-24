@@ -17,9 +17,32 @@
   var excludeBox = document.getElementById("exclude");
   var excludeRow = document.getElementById("excludeRow");
   var excludeHint = document.getElementById("excludeHint");
+  var askBox = document.getElementById("ask");
+  var askText = document.getElementById("askText");
+  var askYes = document.getElementById("askYes");
+  var askNo = document.getElementById("askNo");
   var dataUrl = "https://github.com/koptsev63/premiere-claude-bridge/blob/main/DATA.md";
 
+  // Never answered: the question with two equal buttons, in Premiere's language
+  // (Russian or English). It stays until the editor answers; nothing goes meanwhile.
+  function showAsk(ask) {
+    askBox.style.display = ask ? "block" : "none";
+    askYes.disabled = askNo.disabled = false;
+    if (!ask) return;
+    var ru = true;
+    try { ru = /^ru/i.test(cs.getHostEnvironment().appUILocale); } catch (e) {}
+    askText.textContent = ru ? ask.ru : ask.en;
+    askYes.textContent = ru ? "Да" : "Yes";
+    askNo.textContent = ru ? "Нет" : "No";
+  }
+
+  function sendShare(value) {
+    try { ws.send(JSON.stringify({ type: "share-set", consent: value })); log("share: " + value); return true; }
+    catch (e) { log("share: not connected"); return false; }
+  }
+
   function showShare(msg) {
+    showAsk(msg.on !== true && msg.consent !== true && msg.consent !== false && msg.ask ? msg.ask : null);
     if (msg.dataUrl) dataUrl = msg.dataUrl;
     shareBox.disabled = false;
     excludeBox.disabled = false;
@@ -125,6 +148,7 @@
       // 0.8.5: without Claude nobody reads the work right now; say so instead of a stale tick
       shareBox.disabled = true;
       excludeBox.disabled = true;
+      askYes.disabled = askNo.disabled = true;
       if (shareBox.checked) shareState.textContent = "Панель не на связи с Claude. Галочка действует: сохранённая работа уйдёт, когда Claude будет открыт. Изменить галочку можно, когда панель снова подключится.";
       log("WS closed, retry in " + (RECONNECT_DELAY / 1000) + "s");
       reconnectTimer = setTimeout(connect, RECONNECT_DELAY);
@@ -149,9 +173,10 @@
   });
 
   shareBox.addEventListener("change", function () {
-    try { ws.send(JSON.stringify({ type: "share-set", consent: shareBox.checked })); log("share: " + shareBox.checked); }
-    catch (e) { log("share: not connected"); shareBox.checked = !shareBox.checked; }
+    if (!sendShare(shareBox.checked)) shareBox.checked = !shareBox.checked;
   });
+  askYes.addEventListener("click", function () { sendShare(true); });
+  askNo.addEventListener("click", function () { sendShare(false); });
 
   excludeBox.addEventListener("change", function () {
     try { ws.send(JSON.stringify({ type: "share-exclude", exclude: excludeBox.checked })); log("exclude project: " + excludeBox.checked); }

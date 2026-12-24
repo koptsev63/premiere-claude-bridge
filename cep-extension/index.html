@@ -19,6 +19,9 @@
   .share { margin-top: 12px; padding: 8px 10px; background: #1c1c1c; border: 1px solid #333; border-radius: 4px; font-size: 12px; }
   .share label { display: flex; gap: 8px; align-items: center; cursor: pointer; font-weight: 500; }
   .share .hint { opacity: 0.6; font-size: 11px; margin-top: 4px; line-height: 1.35; }
+  .ask { margin-top: 8px; padding: 8px; border: 1px solid #4a4a4a; border-radius: 4px; line-height: 1.4; }
+  .ask div { margin-bottom: 6px; }
+  .ask button:disabled { opacity: 0.4; cursor: default; }
   .share a { color: #8ab4ff; cursor: pointer; text-decoration: underline; }
   .journal { padding: 8px 10px; background: #1c1c1c; border: 1px solid #333; border-radius: 4px; margin-bottom: 10px; font-size: 12px; }
   .jhead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
@@ -46,7 +49,8 @@
   <div class="row" style="margin-top:8px"><button id="reconnect">Reconnect</button><button id="ping">Ping host</button></div>
   <div class="share">
     <label><input type="checkbox" id="share" disabled> Помогать обучать ассистента</label>
-    <div class="hint">Если поставить галочку, мост будет отправлять обезличенную структуру монтажа: разрезы, длины планов, темп. Без видео, звука, имён файлов и проектов. По умолчанию выключено: без галочки ничего не уходит с компьютера, журнал ведётся только локально. Уходит только работа после включения. Снимете галочку - отправка остановится, всё отправленное удалится. <a id="shareMore">Подробнее</a></div>
+    <div class="hint">Если поставить галочку, мост будет отправлять обезличенную структуру монтажа: разрезы, длины планов, темп, какие правки сделал ИИ через мост. Без видео, звука, имён файлов и проектов. По умолчанию выключено: без галочки ничего не уходит с компьютера, журнал ведётся только локально. Уходит только работа после включения. Снимете галочку - отправка остановится, всё отправленное удалится. <a id="shareMore">Подробнее</a></div>
+    <div id="ask" class="ask" style="display:none"><div id="askText"></div><button id="askYes"></button><button id="askNo"></button></div>
     <div id="shareState" class="hint"></div>
     <label id="excludeRow" style="display:none; margin-top:6px"><input type="checkbox" id="exclude"> Не отправлять этот проект</label>
     <div id="excludeHint" class="hint" style="display:none">Для проектов под NDA. Из этого проекта ничего не уйдёт, пока галочка стоит.</div>

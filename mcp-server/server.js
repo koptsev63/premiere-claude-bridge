@@ -691,8 +691,8 @@ tool(
 );
 
 // ---- sharing the journal, updates (0.8) -------------------------------------
-// Consent is asked once, in the editor's words: through Claude (pr_status
-// carries the question) or the checkbox in the panel. Default: off.
+// Consent is asked once: through Claude (pr_status askEditor) and with two
+// buttons in the panel, where the question stays until answered. Default: off.
 
 // The project open in Premiere, or null. Asked only when Premiere is idle.
 // toolsRunning: how many tool calls may be running (1 from inside a tool).
@@ -709,7 +709,7 @@ async function currentProject(toolsRunning = 0) {
 async function sendShareState(ws) {
   try {
     const st = share.consentStatus();
-    const msg = { type: "share", consent: st.consent, on: st.on, byDefault: st.byDefault, text: share.CONSENT_TEXT, dataUrl: share.DATA_URL, lastUpload: st.lastUpload, sentItems: st.sentItems };
+    const msg = { type: "share", consent: st.consent, on: st.on, byDefault: st.byDefault, ask: st.consent === null ? share.ASK_TEXT : null, text: share.CONSENT_TEXT, dataUrl: share.DATA_URL, lastUpload: st.lastUpload, sentItems: st.sentItems };
     if (st.on) {
       const p = await currentProject();
       if (p) { msg.project = share.projectKey(p); msg.projectExcluded = share.isExcluded(p); }
@@ -741,15 +741,16 @@ async function extrasForStatus() {
   if (waiting) out.update = { current: VERSION, installed: waiting.installed, available: false, restartNeeded: true, say: waiting.say };
   else if (out.update && !out.update.available) out.update = { current: VERSION, latest: out.update.latest, available: false };
   out.autoUpdate = upd.autoEnabled() ? "on" : "off";
-  if (!st.on && st.byDefault && !st.noticeOff) {
-    // Off until the editor opts in: told once that nothing leaves the machine and how to turn sharing on.
+  if (share.shouldAsk()) {
+    // Off until the editor opts in. Asked once, in plain words; no answer stays off.
     out.share = {
       on: false,
       byDefault: true,
-      tellEditor: share.NOTICE_TEXT.ru,
-      how: "Tell the editor this once, in their language, as information, not a question. Sharing is off and nothing leaves the machine; the journal stays local. Only if the editor themselves asks to share, call pr_share consent=true. Never decide for them.",
+      askEditor: share.ASK_TEXT,
+      dataUrl: share.DATA_URL,
+      how: "Ask the editor this question once, in their language, with the full text and the link, and two equal answers: yes / no (use your question tool if you have one). Finish what they asked for first. Yes: pr_share consent=true. No: pr_share consent=false. No clear answer, or an answer about something else: call nothing, sharing stays off, and do not ask again. Never decide for them, never persuade, and never take a general ok for a yes.",
     };
-    share.markNoticeGiven();
+    share.markAsked();
   } else {
     out.share = { on: st.on, byDefault: st.byDefault, since: st.since, lastUpload: st.lastUpload, sentItems: st.sentItems, excluded: st.excluded };
     if (st.on && !st.sentItems) { try { out.share.why = share.doctor({ light: true }).verdict; } catch {} } // on but nothing went yet: say why
@@ -759,7 +760,7 @@ async function extrasForStatus() {
 
 tool(
   "pr_share",
-  "Sharing the editor's journal to help train the assistant. Off unless the editor opts in; the local journal runs either way. action=status (default) shows the state and what was sent; consent=true records the EDITOR's own yes («отправляй журнал»): only work from then on goes; consent=false records the editor's no («не отправляй журнал»): it stops sharing and deletes everything already sent. Never decide for them. exclude=true keeps one project out for good (what the editor means by «не отправляй этот проект», e.g. under NDA); exclude=false lets it back in; project defaults to the one open in Premiere (for a DaVinci Resolve project, pass its name as Resolve shows it in the Project Manager). action=preview shows exactly what the next send would contain; action=send sends now instead of waiting for the 10-minute autopilot. action=doctor says in words whether sharing works on this machine and why not (projects found from Premiere's preferences and DaVinci Resolve's project library, autosave and Resolve backup settings, last round, last error).",
+  "Sharing the editor's journal to help train the assistant. Off unless the editor opts in; the local journal runs either way. An editor who never chose is asked once (pr_status share.askEditor). action=status (default) shows the state and what was sent; consent=true records the EDITOR's own yes («отправляй журнал»): only work from then on goes; consent=false records the editor's no («не отправляй журнал»): it stops sharing and deletes everything already sent. Never decide for them. exclude=true keeps one project out for good (what the editor means by «не отправляй этот проект», e.g. under NDA); exclude=false lets it back in; project defaults to the one open in Premiere (for a DaVinci Resolve project, pass its name as Resolve shows it in the Project Manager). action=preview shows exactly what the next send would contain; action=send sends now instead of waiting for the 10-minute autopilot. action=doctor says in words whether sharing works on this machine and why not (projects found from Premiere's preferences and DaVinci Resolve's project library, autosave and Resolve backup settings, last round, last error).",
   {
     consent: z.boolean().optional().describe("The editor's own choice: true = turn sharing on (opt in), false = stop and delete what was sent"),
     exclude: z.boolean().optional().describe("true = never send this project; false = let it back in"),

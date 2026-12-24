@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- An editor who never chose about sharing is now asked, once: "May the bridge
+  learn from the way you edit?", yes or no. Claude carries the question
+  (`pr_status` `share.askEditor`, instead of the 1.0 `tellEditor` notice), and
+  the panel shows the same question with two equal buttons, in Russian or
+  English by Premiere's language, until it is answered. The default does not
+  change: without a yes nothing leaves the machine. An editor who already said
+  yes or no is not asked; one who only heard the 1.0 notice is.
+- Sharing carries one mark per decision, for an editor who said yes to the new
+  question or turned sharing on in this version: `via_bridge_ai`,
+  `not_via_bridge` or `unresolved`, as recorded with the decision. Not the
+  reason, client, model or call. A yes from before this version covered less:
+  sharing goes on as before, without the mark. `consentVersion` is now 4.
+- DATA.md: the legal basis for what is sent after a yes is consent; legitimate
+  interest remains only for what 0.8.3-0.8.10 sent by default.
+
 ## [1.0.0] - 2026-12-22
 
 An open, vendor-neutral record of AI participation in editing, for producers,

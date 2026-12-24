@@ -143,6 +143,8 @@ export function readPersistedOrigin(dir) {
 // ---- diff ------------------------------------------------------------------
 
 const near = (a, b, tol) => a != null && b != null && Math.abs(a - b) <= tol;
+// For rows: an unknown time stays null. r3 gives "" instead, and contentHash depends on that.
+const r3n = (v) => (v == null ? null : r3(v));
 
 function flat(seq, kind) {
   const out = [];
@@ -151,45 +153,252 @@ function flat(seq, kind) {
 }
 
 function srcKey(c) { return c.path || c.name || ""; }
+const hasSrc = (c) => c.inPoint != null && c.outPoint != null;
+const push = (map, key, v) => { const l = map.get(key); if (l) l.push(v); else map.set(key, [v]); };
 
-function srcOverlap(a, b) {
-  if (a.inPoint == null || b.inPoint == null) return srcKey(a) === srcKey(b) ? 0.001 : 0;
-  return Math.max(0, Math.min(a.outPoint, b.outPoint) - Math.max(a.inPoint, b.inPoint));
+// One id for all values that lie within half a millisecond of their neighbour:
+// two readers of one project round differently far behind the point.
+function valueIds(values) {
+  const ids = new Map();
+  let id = 0, last = null;
+  for (const v of [...new Set(values)].sort((a, b) => a - b)) { if (last != null && v - last > 5e-4) id++; ids.set(v, id); last = v; }
+  return ids;
+}
+
+// Where a clip is expected if it only followed the clips around it: the shifts
+// of the nearest known pairs before and after it, on its own track if possible.
+function shiftField(A, B, matches) {
+  const all = [], byTrack = new Map();
+  for (const [bi, ai] of matches) {
+    const p = { s: A[ai].start, d: B[bi].start - A[ai].start };
+    all.push(p);
+    if (A[ai].track === B[bi].track) push(byTrack, A[ai].track, p);
+  }
+  for (const l of [all, ...byTrack.values()]) l.sort((x, y) => x.s - y.s);
+  return (c) => {
+    const l = byTrack.get(c.track) || all;
+    let lo = 0, hi = l.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (l[m].s <= c.start) lo = m + 1; else hi = m; }
+    return [lo ? l[lo - 1].d : 0, lo < l.length ? l[lo].d : 0];
+  };
+}
+
+// Pair clips with one and the same source range and length. `as` and `bs` are
+// indexes in timeline order; `expect` gives the shifts around a clip.
+function pairSame(A, B, as, bs, expect, tol, link) {
+  const shifts = new Map(as.map((ai) => [ai, [...expect(A[ai]), 0]]));
+  const usedA = new Set(), usedB = new Set();
+  const take = (ai, bi) => { usedA.add(ai); usedB.add(bi); link(ai, bi); };
+  const free = (track) => [as.filter((i) => !usedA.has(i) && (track == null || A[i].track === track)), bs.filter((i) => !usedB.has(i) && (track == null || B[i].track === track))];
+  // As many before as after: in order, unless that needs several different shifts.
+  const inOrder = (la, lb) => {
+    if (!la.length || la.length !== lb.length) return;
+    let odd = null;
+    for (let i = 0; i < la.length; i++) {
+      const d = B[lb[i]].start - A[la[i]].start;
+      if (shifts.get(la[i]).some((s) => near(d, s, tol))) continue;
+      if (odd != null && !near(d, odd, tol)) return;
+      odd = d;
+    }
+    la.forEach((ai, i) => take(ai, lb[i]));
+  };
+  // A clip that stands where the clips around it say it should.
+  const expected = (la, lb) => {
+    for (let k = 0; k < 3; k++) {
+      let j = 0;
+      const want = la.filter((ai) => !usedA.has(ai)).map((ai) => [ai, A[ai].start + shifts.get(ai)[k]]).sort((x, y) => x[1] - y[1]);
+      const have = lb.filter((bi) => !usedB.has(bi));
+      for (const [ai, s] of want) {
+        while (j < have.length && B[have[j]].start < s - tol) j++;
+        if (j < have.length && B[have[j]].start <= s + tol) take(ai, have[j++]);
+      }
+    }
+  };
+  // The rest: nearest, keeping the order.
+  const nearest = (la, lb) => {
+    const flip = la.length > lb.length;
+    const few = flip ? lb : la, many = flip ? la : lb;
+    const F = flip ? B : A, M = flip ? A : B;
+    let j = 0;
+    few.forEach((fi, i) => {
+      const last = many.length - (few.length - i), s = F[fi].start;
+      while (j < last && Math.abs(M[many[j + 1]].start - s) < Math.abs(M[many[j]].start - s)) j++;
+      if (flip) take(many[j], fi); else take(fi, many[j]);
+      j++;
+    });
+  };
+  const tracks = [...new Set(as.map((ai) => A[ai].track))];
+  for (const t of tracks) inOrder(...free(t));
+  for (const t of tracks) expected(...free(t));
+  inOrder(...free());
+  expected(...free());
+  for (const t of tracks) nearest(...free(t));
+  nearest(...free());
+}
+
+const TOP = 8; // candidates kept per clip before the sort
+
+// Which old clip each new clip was. Returns the new clips per old clip: none =
+// removed, one = the same clip, several = razor parts.
+function matchClips(A, B, tol) {
+  const parts = A.map(() => []), taken = new Uint8Array(B.length), matches = new Map();
+  const link = (ai, bi) => { parts[ai].push(bi); taken[bi] = 1; if (!matches.has(bi)) matches.set(bi, ai); };
+  const media = new Map(); // source -> its clips on both sides
+  const order = (X) => X.map((_, i) => i).sort((x, y) => X[x].start - X[y].start);
+  for (const [X, side] of [[A, "a"], [B, "b"]]) for (const i of order(X)) {
+    const k = srcKey(X[i]);
+    if (!media.has(k)) media.set(k, { a: [], b: [] });
+    media.get(k)[side].push(i);
+  }
+
+  // 1. One to one: the same source range and length.
+  const several = [];
+  for (const { a, b } of media.values()) {
+    if (!a.length || !b.length) continue;
+    const both = [...a.map((i) => A[i]), ...b.map((i) => B[i])];
+    const src = valueIds(both.filter(hasSrc).flatMap((c) => [c.inPoint, c.outPoint])), len = valueIds(both.map((c) => c.end - c.start));
+    const key = (c) => `${hasSrc(c) ? `${src.get(c.inPoint)}|${src.get(c.outPoint)}` : "-"}|${len.get(c.end - c.start)}`;
+    const groups = new Map();
+    for (const i of a) { const k = key(A[i]); if (!groups.has(k)) groups.set(k, { as: [], bs: [] }); groups.get(k).as.push(i); }
+    for (const i of b) groups.get(key(B[i]))?.bs.push(i);
+    for (const g of groups.values()) {
+      if (g.as.length === 1 && g.bs.length === 1) link(g.as[0], g.bs[0]);
+      else if (g.bs.length) several.push(g);
+    }
+  }
+  const sure = shiftField(A, B, matches);
+  for (const g of several) pairSame(A, B, g.as, g.bs, sure, tol, link);
+
+  // 2. The rest by source overlap, best first. A new clip whose old clip is
+  // already taken may still be a razor part of it.
+  const expect = shiftField(A, B, matches);
+  // Plain number arrays: this may run over millions of pairs.
+  const columns = (X) => {
+    const col = (f) => Float64Array.from(X, f);
+    return { start: col((c) => c.start), end: col((c) => c.end), track: col((c) => c.track), in: col((c) => (hasSrc(c) ? c.inPoint : NaN)), out: col((c) => (hasSrc(c) ? c.outPoint : NaN)) };
+  };
+  const a_ = columns(A), b_ = columns(B);
+  const around = A.map(expect), before = Float64Array.from(around, (x) => x[0]), after = Float64Array.from(around, (x) => x[1]);
+  const fits = (ai, bi) => {
+    const a = A[ai], b = B[bi];
+    if (hasSrc(a) !== hasSrc(b)) return false;
+    // Without source points only a razor in place can be told: by the timeline.
+    const [lo, hi] = hasSrc(a) ? ["inPoint", "outPoint"] : ["start", "end"];
+    const inside = (c, s) => c[lo] >= a[lo] + s - tol && c[hi] <= a[hi] + s + tol && c[hi] - c[lo] > tol;
+    const all = [bi, ...parts[ai]].map((i) => B[i]);
+    if (!(hasSrc(a) ? [0] : [0, ...expect(a)]).some((s) => all.every((c) => inside(c, s)))) return false;
+    return all.slice(1).every((c) => Math.min(c[hi], b[hi]) - Math.max(c[lo], b[lo]) <= tol);
+  };
+  for (const { a, b } of media.values()) {
+    const olds = a.filter((i) => !parts[i].length);
+    let news = b.filter((i) => !taken[i]);
+    if (!olds.length || !news.length) continue;
+    // Still starting at the same place, from the same source point: that clip, resized.
+    const place = (track, start) => `${track}|${Math.round(start / tol / 2)}`;
+    const stood = new Map(olds.map((i) => [place(a_.track[i], a_.start[i] + before[i]), i]));
+    news = news.filter((bi) => {
+      const ai = stood.get(place(b_.track[bi], b_.start[bi]));
+      if (ai == null || parts[ai].length || hasSrc(A[ai]) !== hasSrc(B[bi]) || Math.abs(a_.in[ai] - b_.in[bi]) > tol) return true;
+      link(ai, bi);
+      return false;
+    });
+    if (!news.length) continue;
+    const blind = olds.filter((i) => !hasSrc(A[i]));
+    const known = olds.filter((i) => hasSrc(A[i])).sort((x, y) => A[x].inPoint - A[y].inPoint);
+    // The latest out point so far: going back from the last possible clip, stop when nothing before can reach.
+    const reach = [];
+    known.forEach((i, n) => reach.push(Math.max(A[i].outPoint, n ? reach[n - 1] : -Infinity)));
+    const score = (ai, bi) => {
+      const xi = a_.in[ai], xo = a_.out[ai], yi = b_.in[bi], yo = b_.out[bi];
+      let s = 0;
+      if (xi === xi && yi === yi) { // NaN = not known
+        const ov = Math.min(xo, yo) - Math.max(xi, yi);
+        const point = xo - xi <= tol || yo - yi <= tol; // a freeze has no length to overlap
+        if (point ? ov < -tol : ov <= tol) return -1;
+        s = point ? 0 : ov / (Math.max(xo, yo) - Math.min(xi, yi));
+        if (Math.abs(xi - yi) <= tol || Math.abs(xo - yo) <= tol) s += 0.2;
+      }
+      if (a_.track[ai] === b_.track[bi]) s += 0.1;
+      const ds = b_.start[bi] - a_.start[ai], de = b_.end[bi] - a_.end[ai], s0 = before[ai], s1 = after[ai];
+      const off = Math.min(Math.abs(ds), Math.abs(de), Math.abs(ds - s0), Math.abs(de - s0), Math.abs(ds - s1), Math.abs(de - s1));
+      if (off <= tol) s += 0.1;
+      return s + 1e-3 / (1 + off);
+    };
+    const candidates = (bi, fn) => {
+      const y = B[bi];
+      if (!hasSrc(y)) { for (const i of olds) fn(i); return; }
+      for (const i of blind) fn(i);
+      let lo = 0, hi = known.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (A[known[m]].inPoint <= y.outPoint + tol) lo = m + 1; else hi = m; }
+      for (let n = lo - 1; n >= 0 && reach[n] >= y.inPoint - tol; n--) fn(known[n]);
+    };
+    const pairs = [], topS = new Float64Array(TOP), topA = new Int32Array(TOP);
+    for (const bi of news) {
+      let n = 0;
+      candidates(bi, (ai) => {
+        const s = score(ai, bi);
+        if (s < 0 || (n === TOP && s <= topS[TOP - 1])) return;
+        let k = n < TOP ? n++ : TOP - 1;
+        for (; k && topS[k - 1] < s; k--) { topS[k] = topS[k - 1]; topA[k] = topA[k - 1]; }
+        topS[k] = s; topA[k] = ai;
+      });
+      for (let k = 0; k < n; k++) pairs.push({ s: topS[k], ai: topA[k], bi });
+    }
+    pairs.sort((x, y) => y.s - x.s || x.bi - y.bi || x.ai - y.ai);
+    const usable = (ai, bi) => !parts[ai].length || fits(ai, bi);
+    for (const { ai, bi } of pairs) if (!taken[bi] && usable(ai, bi)) link(ai, bi);
+    // Many alike: all kept candidates may be gone by now.
+    for (const bi of news) {
+      if (taken[bi]) continue;
+      let best = -1, bestS = -1;
+      candidates(bi, (ai) => { const s = score(ai, bi); if (s > bestS && usable(ai, bi)) { bestS = s; best = ai; } });
+      if (best >= 0) link(best, bi);
+    }
+  }
+  return parts;
+}
+
+// For every old clip the nearest surviving clips before and after it on its
+// track, as { dStart, dEnd, dIn }: what the content around it did.
+function neighbours(A, B, parts) {
+  const tracks = new Map(), out = A.map(() => ({ prev: null, next: null }));
+  A.forEach((a, i) => push(tracks, a.track, i));
+  const moved = A.map((a, i) => {
+    const bs = parts[i].map((bi) => B[bi]).filter((b) => b.track === a.track).sort((x, y) => x.start - y.start);
+    if (!bs.length) return null;
+    return { dStart: bs[0].start - a.start, dEnd: bs[bs.length - 1].end - a.end, dIn: hasSrc(a) && hasSrc(bs[0]) ? bs[0].inPoint - a.inPoint : 0 };
+  });
+  for (const l of tracks.values()) {
+    l.sort((x, y) => A[x].start - A[y].start);
+    let last = null;
+    for (const i of l) { out[i].prev = last; last = moved[i] || last; }
+    last = null;
+    for (const i of l.reverse()) { out[i].next = last; last = moved[i] || last; }
+  }
+  return out;
 }
 
 // Decisions between two states of one sequence. tol = half a frame.
 export function diffSequence(prev, next, { fps } = {}) {
-  const tol = 0.5 / (fps || next.fps || prev.fps || 25);
-  const frames = (s) => Math.round(s * (fps || next.fps || prev.fps || 25));
+  const rate = fps || next.fps || prev.fps || 25;
+  const tol = 0.5 / rate;
+  const frames = (s) => Math.round(s * rate) || 0; // never -0
   const events = [];
   for (const kind of ["video", "audio"]) {
     const A = flat(prev, kind), B = flat(next, kind);
-    const matches = new Map(); // b index -> a index
-    const usedBy = new Map(); // a index -> [b indexes]
-    B.forEach((b, bi) => {
-      let best = -1, bestOv = 0;
-      A.forEach((a, ai) => {
-        if (srcKey(a) !== srcKey(b)) return;
-        let ov = srcOverlap(a, b);
-        if (ov <= 0 && !(a.inPoint == null)) return;
-        if (a.track === b.track) ov += 1e-6;
-        if (near(a.start, b.start, tol)) ov += 1e-6;
-        if (ov > bestOv) { bestOv = ov; best = ai; }
-      });
-      if (best >= 0) { matches.set(bi, best); usedBy.set(best, [...(usedBy.get(best) || []), bi]); }
-    });
+    const matched = matchClips(A, B, tol), around = neighbours(A, B, matched), used = new Set();
     A.forEach((a, ai) => {
-      const bs = usedBy.get(ai);
-      if (!bs) { events.push(ev("removed", kind, a, null, frames)); return; }
+      const bs = matched[ai];
+      for (const bi of bs) used.add(bi);
+      if (!bs.length) { events.push(ev("removed", kind, a, null, frames)); return; }
       if (bs.length > 1) {
         const parts = bs.map((bi) => B[bi]).sort((x, y) => x.start - y.start);
         events.push({ ...ev("split", kind, a, parts[0], frames), parts: parts.length, cutsAt: parts.slice(1).map((p) => r3(p.start)) });
         return;
       }
-      const b = B[bs[0]];
-      events.push(...compare(a, b, kind, tol, frames));
+      events.push(...compare(a, B[bs[0]], kind, tol, frames, around[ai]));
     });
-    B.forEach((b, bi) => { if (!matches.has(bi)) events.push(ev("added", kind, null, b, frames)); });
+    B.forEach((b, bi) => { if (!used.has(bi)) events.push(ev("added", kind, null, b, frames)); });
   }
   if (prev.markers != null && next.markers != null && prev.markers !== next.markers) {
     events.push({ type: "markers", kind: "sequence", from: prev.markers, to: next.markers });
@@ -199,43 +408,111 @@ export function diffSequence(prev, next, { fps } = {}) {
 
 function ev(type, kind, a, b, frames) {
   const c = b || a;
-  return { type, kind, track: c.track, name: c.name, path: c.path, start: r3(c.start), end: r3(c.end),
-    inPoint: r3(c.inPoint), outPoint: r3(c.outPoint), durationFrames: frames(c.end - c.start) };
+  return { type, kind, track: c.track, name: c.name, path: c.path, start: r3n(c.start), end: r3n(c.end),
+    inPoint: r3n(c.inPoint), outPoint: r3n(c.outPoint), durationFrames: frames(c.end - c.start) };
 }
 
-function compare(a, b, kind, tol, frames) {
+// What happened to one clip. Trims are told by the SOURCE edges: a ripple trim
+// of the head moves the end on the timeline, not the start. `frames` are
+// timeline frames, positive = shorter. `around`: see neighbours().
+function compare(a, b, kind, tol, frames, around = { prev: null, next: null }) {
+  const zero = (v) => Math.abs(v) <= tol;
+  const known = hasSrc(a) && hasSrc(b);
   const dStart = b.start - a.start, dEnd = b.end - a.end;
-  const dIn = a.inPoint == null || b.inPoint == null ? 0 : b.inPoint - a.inPoint;
-  const dOut = a.outPoint == null || b.outPoint == null ? 0 : b.outPoint - a.outPoint;
+  const dIn = known ? b.inPoint - a.inPoint : 0, dOut = known ? b.outPoint - a.outPoint : 0;
   const out = [];
-  const base = () => ({ ...ev("changed", kind, a, b, frames), fromStart: r3(a.start), fromEnd: r3(a.end), fromIn: r3(a.inPoint), fromOut: r3(a.outPoint) });
-  if (a.track !== b.track) out.push({ ...base(), type: "move_track", fromTrack: a.track });
-  const sameStart = near(dStart, 0, tol), sameEnd = near(dEnd, 0, tol), sameIn = near(dIn, 0, tol), sameOut = near(dOut, 0, tol);
-  if (sameStart && sameEnd && sameIn && sameOut) return out;
-  const speedA = a.inPoint == null ? 1 : (a.outPoint - a.inPoint) / Math.max(a.end - a.start, 1e-9);
-  const speedB = b.inPoint == null ? 1 : (b.outPoint - b.inPoint) / Math.max(b.end - b.start, 1e-9);
-  if (!near(speedA, speedB, 0.02)) { out.push({ ...base(), type: "speed", fromSpeed: r3(speedA), toSpeed: r3(speedB) }); return out; }
-  if (near(dStart, dIn, tol) && !sameStart) out.push({ ...base(), type: "trim_head", frames: frames(dStart), shortened: dStart > 0 });
-  if (near(dEnd, dOut, tol) && !sameEnd) out.push({ ...base(), type: "trim_tail", frames: frames(-dEnd), shortened: dEnd < 0 });
-  if (out.some((e) => e.type === "trim_head" || e.type === "trim_tail")) return out;
-  if (near(dStart, dEnd, tol) && sameIn && sameOut && !sameStart) { out.push({ ...base(), type: "move", frames: frames(dStart) }); return out; }
-  if (sameStart && sameEnd && near(dIn, dOut, tol) && !sameIn) { out.push({ ...base(), type: "slip", frames: frames(dIn) }); return out; }
-  out.push({ ...base(), type: "changed", dStartFrames: frames(dStart), dEndFrames: frames(dEnd), dInFrames: frames(dIn), dOutFrames: frames(dOut) });
+  const row = (type, extra) => out.push({ ...ev(type, kind, a, b, frames), fromStart: r3n(a.start), fromEnd: r3n(a.end), fromIn: r3n(a.inPoint), fromOut: r3n(a.outPoint), ...extra });
+  if (a.track !== b.track) row("move_track", { fromTrack: a.track });
+  if (zero(dStart) && zero(dEnd) && zero(dIn) && zero(dOut)) return out;
+
+  const lenA = a.end - a.start, lenB = b.end - b.start, shorter = lenA - lenB;
+  const speedOf = (c, len) => (c.outPoint - c.inPoint) / Math.max(len, 1e-9);
+  const speedA = known ? speedOf(a, lenA) : 1, speedB = known ? speedOf(b, lenB) : 1;
+  const speed = () => { row("speed", { fromSpeed: r3(speedA), toSpeed: r3(speedB) }); return out; };
+  // The source edges of a short clip sit on its own frames, so its speed is only known roughly.
+  const rough = 2 * tol * (1 / Math.max(lenA, 1e-9) + 1 / Math.max(lenB, 1e-9));
+  const constant = Math.abs(speedA - speedB) <= Math.max(0.02, Math.min(rough, 0.1));
+  if (!constant) return speed();
+
+  if (zero(dIn) && zero(dOut) && zero(shorter)) { row("move", { frames: frames(dStart) }); return out; }
+  const rate = lenA > lenB ? speedA : speedB; // the longer clip gives the better speed
+  if (known && rate > 1e-6) {
+    // Timeline length taken off each edge.
+    const headCut = !zero(dIn / rate), tailCut = !zero(dOut / rate);
+    const head = !headCut ? 0 : tailCut ? dIn / rate : shorter;
+    const tail = shorter - head;
+    const content = dStart - head; // how far the material itself moved
+    if (headCut && tailCut && zero(shorter) && near(dIn, dOut, tol) && !zero(content)) {
+      row("slip", { frames: frames(dIn), ...(zero(dStart) ? {} : { shiftFrames: frames(dStart) }) });
+      return out;
+    }
+    if ((headCut || tailCut) && !(headCut !== tailCut && zero(shorter))) {
+      const { prev, next } = around;
+      // Did the clip keep its start (ripple) or its material (plain trim)? When
+      // both moved, the clip before it tells which shift came from upstream.
+      const upstream = (d) => !!prev && (near(prev.dEnd, d, tol) || near(prev.dStart, d, tol));
+      const heldStart = !zero(content) && (zero(dStart) || (!upstream(content) && upstream(dStart)));
+      const shift = heldStart ? dStart : content;
+      // The next clip followed the new end; in a roll its head was trimmed instead and its end stayed.
+      const roll = !!next && !zero(next.dIn) && near(next.dEnd, shift, tol);
+      const ripple = !!next && !near(dEnd, shift, tol) && near(next.dStart, dEnd, tol) && !roll;
+      const more = (rip) => ({ ...(rip ? { ripple: true } : {}), ...(zero(shift) ? {} : { shiftFrames: frames(shift) }) });
+      if (headCut) row("trim_head", { frames: frames(head), shortened: head > 0, ...more(ripple && heldStart) });
+      if (tailCut) row("trim_tail", { frames: frames(tail), shortened: tail > 0, ...more(ripple) });
+      return out;
+    }
+    if (!zero(shorter) || headCut !== tailCut) return speed(); // the same source in another length, or the other way round
+  }
+  row("changed", { dStartFrames: frames(dStart), dEndFrames: frames(dEnd), dInFrames: frames(dIn), dOutFrames: frames(dOut) });
   return out;
+}
+
+// ---- pairing sequences
+
+// How alike two sequences are: the share of clips with the same source range. 0..1.
+function likeness(a, b) {
+  const keys = (s) => ["video", "audio"].flatMap((k) => flat(s, k).map((c) => `${k}|${srcKey(c)}|${r3(c.inPoint)}|${r3(c.outPoint)}`));
+  const count = new Map(), A = keys(a), B = keys(b);
+  for (const k of A) count.set(k, (count.get(k) || 0) + 1);
+  let common = 0;
+  for (const k of B) { const n = count.get(k); if (n) { common++; count.set(k, n - 1); } }
+  return A.length + B.length ? (2 * common) / (A.length + B.length) : 1;
+}
+
+// new id -> old id. The id decides; the name only for an old sequence whose id is gone.
+function pairSequences(A, B) {
+  const pairs = new Map(), names = new Map();
+  const at = (name) => { if (!names.has(name)) names.set(name, { olds: [], news: [] }); return names.get(name); };
+  for (const [id, a] of A) if (!B.has(id)) at(a.name).olds.push(id);
+  for (const [id, b] of B) { if (A.has(id)) pairs.set(id, id); else at(b.name).news.push(id); }
+  for (const { olds, news } of names.values()) {
+    if (olds.length === 1 && news.length === 1) { pairs.set(news[0], olds[0]); continue; }
+    let left = news.flatMap((n) => olds.map((o) => ({ n, o, s: likeness(A.get(o), B.get(n)) }))).filter((c) => c.s > 0).sort((x, y) => y.s - x.s);
+    while (left.length) {
+      const best = left.filter((c) => c.s === left[0].s), doneN = new Set(), doneO = new Set();
+      for (const c of best) {
+        doneN.add(c.n); // equally close to several: not guessed, it stays an added one
+        if (best.some((d) => d !== c && (d.n === c.n || d.o === c.o))) continue;
+        pairs.set(c.n, c.o); doneO.add(c.o);
+      }
+      left = left.filter((c) => !doneN.has(c.n) && !doneO.has(c.o));
+    }
+  }
+  return pairs;
 }
 
 // All sequences between two snapshots.
 export function diffSnapshots(prev, next) {
   const byId = (snap) => { const m = new Map(); for (const s of snap.sequences || []) m.set(s.sequenceID || s.name, s); return m; };
-  const A = byId(prev), B = byId(next);
+  const A = byId(prev), B = byId(next), pairs = pairSequences(A, B), kept = new Set(pairs.values());
   const out = { from: prev.t, to: next.t, sequences: [] };
   for (const [id, b] of B) {
-    const a = A.get(id) || [...A.values()].find((s) => s.name === b.name);
+    const a = A.get(pairs.get(id));
     if (!a) { out.sequences.push({ sequence: b.name, sequenceID: id, events: [{ type: "sequence_added", kind: "sequence", clips: flat(b, "video").length }] }); continue; }
     const events = diffSequence(a, b);
     if (events.length) out.sequences.push({ sequence: b.name, sequenceID: id, events });
   }
-  for (const [id, a] of A) if (!B.has(id) && ![...B.values()].some((s) => s.name === a.name)) out.sequences.push({ sequence: a.name, sequenceID: id, events: [{ type: "sequence_removed", kind: "sequence" }] });
+  for (const [id, a] of A) if (!kept.has(id)) out.sequences.push({ sequence: a.name, sequenceID: id, events: [{ type: "sequence_removed", kind: "sequence" }] });
   out.count = out.sequences.reduce((n, s) => n + s.events.length, 0);
   return out;
 }

@@ -1,5 +1,65 @@
 # Changelog
 
+## [1.1.0] - 2026-12-24
+
+Easier to install, a journal that names edits correctly, and a no that holds.
+
+### Added
+- `node install.mjs` installs the bridge in one step on macOS and Windows:
+  libraries, the Premiere panel, the setting that lets Premiere load it, Claude
+  Code, and a test of the server. It says each step first, backs up a panel
+  folder that is already there, leaves another copy of the bridge alone, and can
+  undo itself (`--dry-run`, `--replace`, `--copy`, `--uninstall`).
+- The Claude Desktop bundle (`.mcpb`) now contains the panel. Ask Claude to
+  "install the Premiere panel" (`pr_install_panel`): it says what will change and
+  does it after your yes. A newer panel is offered after an update.
+- `node mcp-server/server.js --check` says what is ready and what is missing.
+- Tests run on Windows, macOS and Linux.
+
+### Changed
+- An editor who never chose about sharing is asked, once: "May the bridge learn
+  from the way you edit?", yes or no, by Claude and in the panel (two equal
+  buttons, Russian or English). The default does not change: without a yes
+  nothing leaves the machine. An editor who already said yes or no is not asked.
+- Sharing carries one mark per decision: `via_bridge_ai`, `not_via_bridge` or
+  `unresolved`. It goes only after a yes to a text that names it. A yes from
+  before this version covered less: sharing goes on as before, without the mark.
+- A ripple goes as one `shift` row instead of one row per clip, shapes carry
+  `sequenceID`, times are whole seconds. DATA.md lists every field sent, and a
+  test holds it to that.
+- DATA.md: the legal basis for what is sent after a yes is consent; legitimate
+  interest remains only for what 0.8.3-0.8.10 sent by default.
+- "Panel not connected" now says whether the panel is missing or only closed.
+- Updates download the libraries first; if that fails, the old version stays and
+  the bridge tries again. The dialog check keeps its file in `~/.premiere-bridge`.
+
+### Fixed
+- The journal compares two saves correctly. A duplicated sequence is reported as
+  added instead of being compared with its original. Identical clips that shift
+  together are moves, not a split plus removals. A ripple trim of the head is
+  `trim_head` (it was `changed`, so counts said editors mostly trim tails); trims
+  are decided by the source edges. New fields: `ripple`, `shiftFrames`. Unknown
+  in and out points are null. Rows already in a journal keep their old names.
+- A no to sharing holds. A deletion the server has not confirmed is kept, shown
+  and repeated every 10 minutes, also with sharing off; a no during a send is
+  always followed by a deletion; an older bridge on the same machine cannot undo
+  a no or a kept-out project. Work done while a project was kept out never goes.
+- The panel names the project it keeps out and says when a click was not saved.
+- An interrupted send continues where it stopped. A Premiere save read out of
+  order no longer counts twice.
+- Auto-saves with the same file time (a copied or synced folder) are all read;
+  past the sixth they used to be skipped for good.
+- Clip speed is read from Premiere and from the project file. Before, a real speed
+  change was not recorded at all, and a trim made by a script was called one.
+- If Premiere quit in the middle of a call, the bridge took the next Premiere for
+  busy and refused every call. Now the call ends at once.
+- The panel shows the question about sharing on top, where it can be seen.
+- The docs promised Premiere 2024. The panel needs 2025 (v25) or newer.
+- Windows: updates can start npm, processes are looked up with Windows tools,
+  Node.js is found in more places, and the home folder is left out of an AI use
+  record. Not yet confirmed with a real Premiere on Windows.
+- Bridge processes are recognised on systems whose language is not English.
+
 ## [1.0.0] - 2026-12-22
 
 An open, vendor-neutral record of AI participation in editing, for producers,

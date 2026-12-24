@@ -34,8 +34,8 @@ test("server.js uses the queue: refuses before sending, remembers on timeout, fo
   assert.match(src, /abandoned\.answeredAfter\(p\.seq\);/);
   assert.match(src, /isBusy: \(\) => activeTools > 0 \|\| pending\.size > 0 \|\| !!abandoned\.busy\(\)/);
   assert.match(src, /if \(!p\) \{ abandoned\.answered\(msg\.id\); return; \}/);
-  assert.match(src, /panelSocket = null; abandoned\.reset\(\);/);
-  assert.match(src, /panelSocket\.close\(\); \} catch \{\}\s*abandoned\.reset\(\);/);
+  assert.match(src, /panelSocket = null;\s*panelGone\(ws, !panelSocket\);/); // what it does: ask.test.js, 'Premiere quits in the middle of a call'
+  assert.match(src, /panelSocket\.close\(\); \} catch \{\}\s*panelGone\(panelSocket\);/);
   const ops = readFileSync(new URL("../lib/ops.js", import.meta.url), "utf8");
   assert.match(ops, /export async function dialogCheck[\s\S]*?timeoutMs: 3000, probe: true/);
 });

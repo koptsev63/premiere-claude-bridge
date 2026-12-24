@@ -35,12 +35,34 @@
     return null;
   }
 
+  // Where node.exe can be on Windows: the nodejs.org / winget installer, the
+  // per-user installer, nvm-windows, Volta, Scoop, then every folder in PATH.
+  function windowsNodes(env, h) {
+    var w = path.win32, out = [], i, k, dirs;
+    var add = function (base) { if (base) out.push(w.join.apply(w, arguments)); };
+    add(env.ProgramW6432, "nodejs", "node.exe");
+    add(env.ProgramFiles, "nodejs", "node.exe");
+    add("C:\\Program Files", "nodejs", "node.exe");
+    add(env["ProgramFiles(x86)"], "nodejs", "node.exe");
+    add(env.LOCALAPPDATA, "Programs", "nodejs", "node.exe");
+    add(env.NVM_SYMLINK, "node.exe");
+    add(env.LOCALAPPDATA, "Volta", "bin", "node.exe");
+    add(env.ProgramFiles, "Volta", "node.exe");
+    add(env.SCOOP || w.join(h, "scoop"), "apps", "nodejs", "current", "node.exe");
+    add(env.SCOOP || w.join(h, "scoop"), "apps", "nodejs-lts", "current", "node.exe");
+    for (k in env) if (k.toUpperCase() === "PATH") {
+      dirs = String(env[k]).split(";");
+      for (i = 0; i < dirs.length; i++) add(dirs[i].replace(/^"|"$/g, ""), "node.exe");
+    }
+    return out;
+  }
+
   // A node binary: from config.json, else the usual install places.
   function findNode(cfg) {
     var h = os.homedir(), tries = [];
     if (cfg && cfg.node) tries.push(cfg.node);
     if (process.platform === "win32") {
-      tries.push("C:\\Program Files\\nodejs\\node.exe");
+      tries = tries.concat(windowsNodes(process.env, h));
     } else {
       tries.push("/opt/homebrew/bin/node", "/usr/local/bin/node", path.join(h, ".local/bin/node"), path.join(h, ".volta/bin/node"), "/usr/bin/node");
     }
@@ -92,7 +114,7 @@
   }
 
   var api = {
-    EVENT_TYPE: EVENT_TYPE, home: home, readConfig: readConfig, readStatus: readStatus, findBridge: findBridge, findNode: findNode,
+    EVENT_TYPE: EVENT_TYPE, home: home, readConfig: readConfig, readStatus: readStatus, findBridge: findBridge, findNode: findNode, windowsNodes: windowsNodes,
     logLine: logLine, isOff: isOff, setOff: setOff, hhmm: hhmm, lightState: lightState,
   };
   if (typeof module !== "undefined" && module && module.exports) module.exports = api;

@@ -243,7 +243,7 @@ test("locate.js: light, off switch, bridge from config or the symlinked extensio
     mkdirSync(dirname(ext), { recursive: true });
     writeFileSync(join(clone, "mcp-server", "recorder.js"), "");
     writeFileSync(join(clone, "mcp-server", "lib", "recorder.js"), "");
-    symlinkSync(join(clone, "cep-extension"), ext);
+    symlinkSync(join(clone, "cep-extension"), ext, "junction"); // Windows: no administrator rights needed; elsewhere ignored
     assert.equal(L.findBridge(ext, {}), join(clone, "mcp-server"));
     assert.equal(L.findBridge("/nowhere", { bridgePath: join(clone, "mcp-server") }), join(clone, "mcp-server"));
     assert.equal(L.findBridge("/nowhere", { bridgePath: "/also/nowhere" }), null);

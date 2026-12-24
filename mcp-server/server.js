@@ -815,6 +815,7 @@ async function extrasForStatus() {
   try { share.ensureStarted(); } catch {} // a 0.8.1 yes without a start moment starts now
   const st = share.consentStatus();
   const out = { bridgeVersion: VERSION, update: await upd.updateInfo(VERSION) };
+  try { const n = panelSetup.panelUpdateNote(panelSetup.inspectPanel(panelPlace, { version: VERSION }), VERSION); if (n) out.panelUpdate = n; } catch {}
   const waiting = upd.restartNotice(VERSION);
   if (waiting) out.update = { current: VERSION, installed: waiting.installed, available: false, restartNeeded: true, say: waiting.say };
   else if (out.update && !out.update.available) out.update = { current: VERSION, latest: out.update.latest, available: false };

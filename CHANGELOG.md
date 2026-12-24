@@ -1,22 +1,57 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0] - 2026-12-24
+
+Easier to install, a journal that names edits correctly, and a no that holds.
+
+### Added
+- `node install.mjs` installs the bridge in one step on macOS and Windows:
+  libraries, the Premiere panel, the setting that lets Premiere load it, Claude
+  Code, and a test of the server. It says each step first, backs up a panel
+  folder that is already there, leaves another copy of the bridge alone, and can
+  undo itself (`--dry-run`, `--replace`, `--copy`, `--uninstall`).
+- The Claude Desktop bundle (`.mcpb`) now contains the panel. Ask Claude to
+  "install the Premiere panel" (`pr_install_panel`): it says what will change and
+  does it after your yes. A newer panel is offered after an update.
+- `node mcp-server/server.js --check` says what is ready and what is missing.
+- Tests run on Windows, macOS and Linux.
 
 ### Changed
-- An editor who never chose about sharing is now asked, once: "May the bridge
-  learn from the way you edit?", yes or no. Claude carries the question
-  (`pr_status` `share.askEditor`, instead of the 1.0 `tellEditor` notice), and
-  the panel shows the same question with two equal buttons, in Russian or
-  English by Premiere's language, until it is answered. The default does not
-  change: without a yes nothing leaves the machine. An editor who already said
-  yes or no is not asked; one who only heard the 1.0 notice is.
-- Sharing carries one mark per decision, for an editor who said yes to the new
-  question or turned sharing on in this version: `via_bridge_ai`,
-  `not_via_bridge` or `unresolved`, as recorded with the decision. Not the
-  reason, client, model or call. A yes from before this version covered less:
-  sharing goes on as before, without the mark. `consentVersion` is now 4.
+- An editor who never chose about sharing is asked, once: "May the bridge learn
+  from the way you edit?", yes or no, by Claude and in the panel (two equal
+  buttons, Russian or English). The default does not change: without a yes
+  nothing leaves the machine. An editor who already said yes or no is not asked.
+- Sharing carries one mark per decision: `via_bridge_ai`, `not_via_bridge` or
+  `unresolved`. It goes only after a yes to a text that names it. A yes from
+  before this version covered less: sharing goes on as before, without the mark.
+- A ripple goes as one `shift` row instead of one row per clip, shapes carry
+  `sequenceID`, times are whole seconds. DATA.md lists every field sent, and a
+  test holds it to that.
 - DATA.md: the legal basis for what is sent after a yes is consent; legitimate
   interest remains only for what 0.8.3-0.8.10 sent by default.
+- "Panel not connected" now says whether the panel is missing or only closed.
+- Updates download the libraries first; if that fails, the old version stays and
+  the bridge tries again. The dialog check keeps its file in `~/.premiere-bridge`.
+
+### Fixed
+- The journal compares two saves correctly. A duplicated sequence is reported as
+  added instead of being compared with its original. Identical clips that shift
+  together are moves, not a split plus removals. A ripple trim of the head is
+  `trim_head` (it was `changed`, so counts said editors mostly trim tails); trims
+  are decided by the source edges. New fields: `ripple`, `shiftFrames`. Unknown
+  in and out points are null. Rows already in a journal keep their old names.
+- A no to sharing holds. A deletion the server has not confirmed is kept, shown
+  and repeated every 10 minutes, also with sharing off; a no during a send is
+  always followed by a deletion; an older bridge on the same machine cannot undo
+  a no or a kept-out project. Work done while a project was kept out never goes.
+- The panel names the project it keeps out and says when a click was not saved.
+- An interrupted send continues where it stopped. A Premiere save read out of
+  order no longer counts twice.
+- The docs promised Premiere 2024. The panel needs 2025 (v25) or newer.
+- Windows: updates can start npm, processes are looked up with Windows tools,
+  Node.js is found in more places, and the home folder is left out of an AI use
+  record. Not yet confirmed with a real Premiere on Windows.
+- Bridge processes are recognised on systems whose language is not English.
 
 ## [1.0.0] - 2026-12-22
 

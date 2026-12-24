@@ -63,3 +63,9 @@ test("Windows: node is looked for in every usual place, then in PATH", () => {
     "C:\\U\\scoop\\apps\\nodejs\\current\\node.exe", "C:\\x\\node.exe", "E:\\my node\\node.exe"]) assert.ok(found.includes(f), f);
   assert.ok(!found.includes("node.exe"), "an empty PATH entry is not the current folder");
 });
+
+test("the home folder is left out of an AI use record on Windows too", async () => {
+  const { stripHome } = await import("../lib/declare.js");
+  assert.equal(stripHome("C:\\Users\\Anna\\Films\\a.prproj", "C:\\Users\\Anna"), "~\\Films\\a.prproj");
+  assert.equal(stripHome("/Users/anna/Films/a.prproj", "/Users/anna"), "~/Films/a.prproj");
+});

@@ -198,13 +198,14 @@ test("12: DATA.md names every field that leaves", () => {
   const state = (min, v, markers) => ({ t: at(min), source: "autosave", project: "Film.prproj", sequences: [{ name: "S", sequenceID: "sid", fps: 25, width: 1920, height: 1080, end: 60, markers, video: [0, 1].map((n) => ({ index: n, clipCount: 1, clips: v.filter((x) => (x.track || 0) === n) })), audio: [] }] });
   const root = mkdtempSync(join(tmpdir(), "share-journal-")), dir = join(root, "Film"), meta = { source: "autosave", file: "/secret/x.prproj" };
   const rip = (d) => [0, 2, 4].map((n) => c(`r${n}.mov`, 40 + n + d, 42 + n + d, 0, 2));
-  JR.record(dir, state(1, [c("trim.mov", 0, 5, 0, 5), c("slip.mov", 5, 10, 0, 5), c("speed.mov", 10, 15, 0, 5), c("split.mov", 15, 25, 0, 10), c("gone.mov", 25, 27, 0, 2), c("up.mov", 30, 32, 0, 2), c("odd.mov", 33, 36, 0, 3), ...rip(0)], 1), meta, { recorder: null });
-  const next = state(2, [c("trim.mov", 0, 4, 0, 4), c("slip.mov", 5, 10, 1, 6), c("speed.mov", 10, 12, 0, 5), c("split.mov", 15, 19, 0, 4), c("split.mov", 19, 25, 4, 10), c("new.mov", 25, 27, 0, 2), { ...c("up.mov", 30, 32, 0, 2), track: 1 }, c("odd.mov", 34, 37, 0.5, 3.5), ...rip(1)], 3);
+  JR.record(dir, state(1, [c("trim.mov", 0, 5, 0, 5), c("slip.mov", 5, 10, 0, 5), c("speed.mov", 10, 15, 0, 5), c("split.mov", 15, 25, 0, 10), c("gone.mov", 25, 27, 0, 2), c("up.mov", 30, 32, 0, 2), c("odd.mov", 33, 36, 0, 3), c("unknown.mov", 55, 57, null, null), ...rip(0)], 1), meta, { recorder: null });
+  const next = state(2, [c("trim.mov", 0, 4, 0, 4), c("slip.mov", 5, 10, 1, 6), c("speed.mov", 10, 12, 0, 5), c("split.mov", 15, 19, 0, 4), c("split.mov", 19, 25, 4, 10), c("new.mov", 25, 27, 0, 2), { ...c("up.mov", 30, 32, 0, 2), track: 1 }, c("odd.mov", 34, 37, 0.5, 3.5), c("unknown.mov", 55, 58, null, null), ...rip(1)], 3);
   next.sequences.push({ name: "New", sequenceID: "n", fps: 25, end: 0, video: [], audio: [] });
   JR.record(dir, next, meta, { recorder: null });
   const { items } = S.collect({ ...base, consentVersion: 4, originSince: at(-60) }, { root });
   const types = new Set(items.map((i) => i.type));
   for (const t of ["trim_tail", "slip", "speed", "split", "added", "removed", "move_track", "changed", "shift", "markers", "sequence_added"]) assert.ok(types.has(t), "the sample has " + t);
+  for (const k of ["ripple", "shiftFrames"]) assert.ok(md.includes("`" + k + "`"), `DATA.md does not name ${k}`); // not every sample row has them
   for (const k of new Set([...items.flatMap((i) => Object.keys(i)), "installId", "bridgeVersion", "consentVersion"])) assert.ok(md.includes("`" + k + "`"), `DATA.md does not name ${k}`);
   for (const secret of ["trim.mov", "/secret", "/p/", "Film"]) assert.ok(!JSON.stringify(items).includes(secret));
 });

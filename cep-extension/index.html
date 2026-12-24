@@ -22,6 +22,7 @@
   .ask { margin-top: 8px; padding: 8px; border: 1px solid #4a4a4a; border-radius: 4px; line-height: 1.4; }
   .ask div { margin-bottom: 6px; }
   .ask button:disabled { opacity: 0.4; cursor: default; }
+  .shareError { margin-top: 6px; color: #ff8080; line-height: 1.35; }
   .share a { color: #8ab4ff; cursor: pointer; text-decoration: underline; }
   .journal { padding: 8px 10px; background: #1c1c1c; border: 1px solid #333; border-radius: 4px; margin-bottom: 10px; font-size: 12px; }
   .jhead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
@@ -48,12 +49,13 @@
   <div class="row"><span class="label">Last:</span><span id="last" class="val">—</span></div>
   <div class="row" style="margin-top:8px"><button id="reconnect">Reconnect</button><button id="ping">Ping host</button></div>
   <div class="share">
-    <label><input type="checkbox" id="share" disabled> Помогать обучать ассистента</label>
-    <div class="hint">Если поставить галочку, мост будет отправлять обезличенную структуру монтажа: разрезы, длины планов, темп, какие правки сделал ИИ через мост. Без видео, звука, имён файлов и проектов. По умолчанию выключено: без галочки ничего не уходит с компьютера, журнал ведётся только локально. Уходит только работа после включения. Снимете галочку - отправка остановится, всё отправленное удалится. <a id="shareMore">Подробнее</a></div>
+    <label><input type="checkbox" id="share" disabled> <span id="shareLabel">Помогать обучать ассистента</span></label>
+    <div class="hint"><span id="shareHint"></span> <a id="shareMore">Подробнее</a></div>
     <div id="ask" class="ask" style="display:none"><div id="askText"></div><button id="askYes"></button><button id="askNo"></button></div>
+    <div id="shareError" class="shareError" style="display:none"></div>
     <div id="shareState" class="hint"></div>
-    <label id="excludeRow" style="display:none; margin-top:6px"><input type="checkbox" id="exclude"> Не отправлять этот проект</label>
-    <div id="excludeHint" class="hint" style="display:none">Для проектов под NDA. Из этого проекта ничего не уйдёт, пока галочка стоит.</div>
+    <label id="excludeRow" style="display:none; margin-top:6px"><input type="checkbox" id="exclude"> <span id="excludeLabel">Не отправлять этот проект</span></label>
+    <div id="excludeHint" class="hint" style="display:none"></div>
   </div>
   <div id="log" class="log"></div>
   <script src="js/CSInterface.js"></script>

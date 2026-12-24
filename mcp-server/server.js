@@ -70,9 +70,9 @@ function attachConnectionHandler(ws) {
     let msg;
     try { msg = JSON.parse(data.toString()); }
     catch { log("invalid msg from panel:", data.toString().slice(0, 200)); return; }
-    if (msg.type === "share-set") { onPanelConsent(ws, msg.consent); return; }
+    if (msg.type === "share-set") { onPanelConsent(ws, msg); return; }
     if (msg.type === "share-get") { sendShareState(ws); return; }
-    if (msg.type === "share-exclude") { onPanelExclude(ws, msg.exclude); return; }
+    if (msg.type === "share-exclude") { onPanelExclude(ws, msg); return; }
     if (!msg.id) return;
     const p = pending.get(msg.id);
     if (!p) { abandoned.answered(msg.id); return; } // a late answer: nobody waits for it
@@ -706,30 +706,63 @@ async function currentProject(toolsRunning = 0) {
   } catch { return null; }
 }
 
-async function sendShareState(ws) {
+// The state for the panel. v: 2 = the panel may send back the project key it
+// shows, and learns with `saved` / `error` whether its click was kept.
+// project: a key to report on instead of asking Premiere (the answer to a click).
+async function sendShareState(ws, { saved, error, project } = {}) {
+  const msg = { type: "share", v: 2, dataUrl: share.DATA_URL };
+  if (saved !== undefined) msg.saved = saved;
+  if (error) msg.error = error;
   try {
-    const st = share.consentStatus();
-    const msg = { type: "share", consent: st.consent, on: st.on, byDefault: st.byDefault, ask: st.consent === null ? share.ASK_TEXT : null, text: share.CONSENT_TEXT, dataUrl: share.DATA_URL, lastUpload: st.lastUpload, sentItems: st.sentItems };
-    if (st.on) {
+    let key = project;
+    if (!key && share.consentStatus().on) {
       const p = await currentProject();
-      if (p) { msg.project = share.projectKey(p); msg.projectExcluded = share.isExcluded(p); }
+      if (p) key = share.projectKey(p);
+      else if (saved === false) key = ws.shareProject; // an old panel shows a failure only as its box going back
     }
-    ws.send(JSON.stringify(msg));
-  } catch {}
+    const st = share.consentStatus(); // read last: asking Premiere takes time, and the editor may have clicked meanwhile
+    Object.assign(msg, { consent: st.consent, on: st.on, byDefault: st.byDefault, ask: st.consent === null ? share.ASK_TEXT : null, text: share.CONSENT_TEXT, lastUpload: st.lastUpload, sentItems: st.sentItems,
+      deletionPending: st.deletionPending, deletionText: st.deletionText, stoppedText: st.stoppedText });
+    if (st.on && key) { msg.project = ws.shareProject = key; msg.projectExcluded = st.excluded.includes(key); }
+  } catch (e) { log("share state not readable:", e.message); if (saved === undefined) return; }
+  try { ws.send(JSON.stringify(msg)); } catch {}
 }
 
-async function onPanelExclude(ws, value) {
+const notSaved = (ru, en) => ({ saved: false, error: { ru: "Не сохранено: " + ru, en: "Not saved: " + en } });
+
+// The panel sends the key of the project it shows. An old panel sends none:
+// then it is the project open now, and if Premiere is busy we wait a little.
+async function onPanelExclude(ws, { exclude, project }) {
   try {
-    const p = await currentProject();
-    if (p) { share.setExcluded(p, !!value); log(`share: project ${share.projectKey(p)} ${value ? "kept out" : "let back in"} from panel`); }
-  } catch (e) { log("share exclude failed:", e.message); }
-  sendShareState(ws);
+    let key = typeof project === "string" && project ? project : null;
+    for (let i = 0; !key; i++) {
+      const p = await currentProject();
+      if (p) key = share.projectKey(p);
+      else if (i >= 8 || !(activeTools || pending.size)) break;
+      else await new Promise((r) => setTimeout(r, 500));
+    }
+    if (!key) return sendShareState(ws, notSaved("не вижу открытого проекта в Premiere. Попробуйте ещё раз.", "no open project found in Premiere. Try again."));
+    share.setExcluded(key, !!exclude, undefined, { isKey: true });
+    log(`share: project ${key} ${exclude ? "kept out" : "let back in"} from panel`);
+    return sendShareState(ws, { saved: true, project: key });
+  } catch (e) {
+    log("share exclude failed:", e.message);
+    return sendShareState(ws, notSaved("мост не смог записать выбор. Попробуйте ещё раз.", "the bridge could not store the choice. Try again."));
+  }
 }
 
-async function onPanelConsent(ws, value) {
-  try { await share.setConsent(!!value, { via: "panel" }); log(`share consent from panel: ${!!value}`); }
-  catch (e) { log("share consent failed:", e.message); }
-  sendShareState(ws);
+// originNamed comes only from a panel whose own text names the origin mark (1.1).
+async function onPanelConsent(ws, { consent, originNamed }) {
+  const value = !!consent;
+  try {
+    const r = await share.setConsent(value, { via: "panel", originNamed: originNamed === true, onSaved: () => sendShareState(ws, { saved: true }) });
+    log(`share consent from panel: ${value}`);
+    if (r.deleted) sendShareState(ws); // whether the deletion was confirmed
+  } catch (e) {
+    log("share consent failed:", e.message);
+    sendShareState(ws, notSaved("мост не смог записать выбор. Попробуйте ещё раз.", "the bridge could not store the choice. Try again."));
+    return;
+  }
   if (value) autopilot().catch(() => {});
 }
 
@@ -748,11 +781,13 @@ async function extrasForStatus() {
       byDefault: true,
       askEditor: share.ASK_TEXT,
       dataUrl: share.DATA_URL,
-      how: "Ask the editor this question once, in their language, with the full text and the link, and two equal answers: yes / no (use your question tool if you have one). Finish what they asked for first. Yes: pr_share consent=true. No: pr_share consent=false. No clear answer, or an answer about something else: call nothing, sharing stays off, and do not ask again. Never decide for them, never persuade, and never take a general ok for a yes.",
+      how: "Ask the editor this question once, in their language, with the full text and the link, and two equal answers: yes / no (use your question tool if you have one). Finish what they asked for first. Yes: pr_share consent=true originTextShown=true (they have just read the full text). No: pr_share consent=false. No clear answer, or an answer about something else: call nothing, sharing stays off, and do not ask again. Never decide for them, never persuade, and never take a general ok for a yes.",
     };
     share.markAsked();
   } else {
     out.share = { on: st.on, byDefault: st.byDefault, since: st.since, lastUpload: st.lastUpload, sentItems: st.sentItems, excluded: st.excluded };
+    if (st.deletionPending) Object.assign(out.share, { deletionPending: true, deletionText: st.deletionText });
+    if (st.stoppedByReceiver) Object.assign(out.share, { stoppedByReceiver: st.stoppedByReceiver, stoppedText: st.stoppedText });
     if (st.on && !st.sentItems) { try { out.share.why = share.doctor({ light: true }).verdict; } catch {} } // on but nothing went yet: say why
   }
   return out;
@@ -760,23 +795,24 @@ async function extrasForStatus() {
 
 tool(
   "pr_share",
-  "Sharing the editor's journal to help train the assistant. Off unless the editor opts in; the local journal runs either way. An editor who never chose is asked once (pr_status share.askEditor). action=status (default) shows the state and what was sent; consent=true records the EDITOR's own yes («отправляй журнал»): only work from then on goes; consent=false records the editor's no («не отправляй журнал»): it stops sharing and deletes everything already sent. Never decide for them. exclude=true keeps one project out for good (what the editor means by «не отправляй этот проект», e.g. under NDA); exclude=false lets it back in; project defaults to the one open in Premiere (for a DaVinci Resolve project, pass its name as Resolve shows it in the Project Manager). action=preview shows exactly what the next send would contain; action=send sends now instead of waiting for the 10-minute autopilot. action=doctor says in words whether sharing works on this machine and why not (projects found from Premiere's preferences and DaVinci Resolve's project library, autosave and Resolve backup settings, last round, last error).",
+  "Sharing the editor's journal to help train the assistant. Off unless the editor opts in; the local journal runs either way. An editor who never chose is asked once (pr_status share.askEditor). action=status (default) shows the state and what was sent; consent=true records the EDITOR's own yes («отправляй журнал»): only work from then on goes; consent=false records the editor's no («не отправляй журнал»): it stops sharing and deletes everything already sent. If the answer has deletionPending, tell the editor in plain words (deletionText) that the deletion is not confirmed yet and is retried on its own. originTextShown=true only if the editor was shown, in full, share.askEditor or the `text` from action=status, which say that the outline includes which edits AI made through the bridge, and said yes to that; without it that mark is not sent. Never decide for them. exclude=true keeps one project out for good (what the editor means by «не отправляй этот проект», e.g. under NDA); exclude=false lets it back in (only work from then on goes); a project saved under a new name is a new project and has to be kept out again; project defaults to the one open in Premiere (for a DaVinci Resolve project, pass its name as Resolve shows it in the Project Manager). action=preview shows exactly what the next send would contain; action=send sends now instead of waiting for the 10-minute autopilot. action=doctor says in words whether sharing works on this machine and why not (projects found from Premiere's preferences and DaVinci Resolve's project library, autosave and Resolve backup settings, last round, last error).",
   {
     consent: z.boolean().optional().describe("The editor's own choice: true = turn sharing on (opt in), false = stop and delete what was sent"),
+    originTextShown: z.boolean().optional().describe("With consent=true: the editor was shown the full text that names the AI-edit mark and said yes to it"),
     exclude: z.boolean().optional().describe("true = never send this project; false = let it back in"),
     project: z.string().optional().describe("Project name or .prproj path for exclude (a Resolve project: its name); default: the project open in Premiere"),
     action: z.enum(["status", "preview", "send", "doctor"]).optional(),
   },
-  async ({ consent, exclude, project, action }) => {
+  async ({ consent, originTextShown, exclude, project, action }) => {
     if (exclude !== undefined) {
       const p = project || (await currentProject(1));
       if (!p) return err("Не вижу открытого проекта в Premiere. Назовите проект, который не отправлять.");
       const r = share.setExcluded(p, exclude);
       if (panelSocket) sendShareState(panelSocket);
-      return ok({ ...r, say: exclude ? `Проект «${r.project}» не будет отправляться, даже если галочка включена.` : `Проект «${r.project}» снова участвует: уйдёт только новая работа.` });
+      return ok({ ...r, say: exclude ? `Проект «${r.project}» не будет отправляться, даже если галочка включена. Если сохраните его под новым именем, это новый проект: исключите его снова.` : `Проект «${r.project}» снова участвует: уйдёт только новая работа.` });
     }
     if (consent !== undefined) {
-      const r = await share.setConsent(consent, { via: "claude" });
+      const r = await share.setConsent(consent, { via: "claude", originNamed: originTextShown === true });
       if (panelSocket) sendShareState(panelSocket);
       if (consent) autopilot().catch(() => {});
       return ok(r);

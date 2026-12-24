@@ -23,42 +23,137 @@
   var askNo = document.getElementById("askNo");
   var dataUrl = "https://github.com/koptsev63/premiere-claude-bridge/blob/main/DATA.md";
 
-  // Never answered: the question with two equal buttons, in Premiere's language
-  // (Russian or English). It stays until the editor answers; nothing goes meanwhile.
+  var shareLabel = document.getElementById("shareLabel");
+  var shareHint = document.getElementById("shareHint");
+  var shareError = document.getElementById("shareError");
+  var excludeLabel = document.getElementById("excludeLabel");
+
+  // Share texts in Premiere's language: Russian or English.
+  var RU = true;
+  try { RU = /^ru/i.test(cs.getHostEnvironment().appUILocale); } catch (e) {}
+  function T(ru, en) { return RU ? ru : en; }
+
+  // This text names the mark "which edits AI made": that is what originNamed below stands for.
+  shareLabel.textContent = T("Помогать обучать ассистента", "Help train the assistant");
+  shareHint.textContent = T(
+    "Если поставить галочку, мост будет отправлять своему автору схему монтажа, где все имена заменены кодами: разрезы, длины планов, темп, какие правки сделал ИИ через мост. Без видео, звука, имён файлов и проектов. Без галочки ничего не уходит с компьютера. Уходит только работа после включения. Снимете галочку - отправка остановится, всё отправленное удалится.",
+    "If you tick this, the bridge will send its author an outline of your edit with every name replaced by a code: cuts, shot lengths, pace, which edits AI made through the bridge. No video, no audio, no file or project names. Without the tick nothing leaves this computer. Only work done after you turn it on is sent. Clear the tick and sending stops, and everything sent is deleted.");
+  shareMore.textContent = T("Подробнее", "Details");
+  excludeHint.textContent = T(
+    "Для проектов под NDA. Пока галочка стоит, из этого проекта ничего не уйдёт. Сохраните его под новым именем - это новый проект, поставьте галочку снова.",
+    "For projects under NDA. While this is ticked, nothing from this project is sent. Save it under a new name and it is a new project: tick this again.");
+
+  var last = null;   // the last state the bridge sent: what is really set
+  var wanted = null; // a click the bridge has not confirmed yet: { kind, value, project, lost }
+  var wantedTimer = null;
+  var CONFIRM_MS = 25000; // an older bridge answers a "no" only after the deletion request (up to 15 s)
+
+  function showError(text) {
+    shareError.textContent = text || "";
+    shareError.style.display = text ? "block" : "none";
+  }
+
+  // The boxes always show what is set, never a click that was not kept.
+  function showBoxes() {
+    if (!last) return;
+    // 0.8.3+ sends "on"; an older bridge sends only "consent". Anything unclear = off (0.9: opt-in)
+    shareBox.checked = last.on === undefined ? last.consent === true : last.on === true;
+    excludeBox.checked = !!last.projectExcluded;
+  }
+
+  function settle(failure) {
+    wanted = null;
+    clearTimeout(wantedTimer);
+    showError(failure);
+    if (failure) log("share: " + failure);
+  }
+
+  function notConfirmed() {
+    if (!wanted) return;
+    wanted.lost = true;
+    showError(T("Не подтверждено: мост не ответил. Когда панель снова подключится, проверьте галочку.", "Not confirmed: the bridge did not answer. When the panel is connected again, check the box."));
+  }
+
+  // send() on a closing socket does not throw, the click would just be gone.
+  function sendClick(msg, want) {
+    showError(null);
+    try {
+      if (!ws || ws.readyState !== 1) throw new Error("not connected");
+      ws.send(JSON.stringify(msg));
+    } catch (e) {
+      settle(T("Не сохранено: панель не на связи с Claude. Дождитесь подключения и нажмите ещё раз.", "Not saved: the panel is not connected to Claude. Wait until it connects and click again."));
+      showBoxes();
+      return;
+    }
+    log(msg.type + ": " + want.value);
+    wanted = want;
+    clearTimeout(wantedTimer);
+    wantedTimer = setTimeout(notConfirmed, CONFIRM_MS);
+  }
+
+  function sendShare(value) {
+    var msg = { type: "share-set", consent: value };
+    if (value) msg.originNamed = true;
+    sendClick(msg, { kind: "share", value: value });
+  }
+
+  // Did the bridge keep the click? 1.1 says so (saved, error); for an older one compare its state.
+  function checkClick(msg) {
+    if (msg.saved === true) { settle(null); return; }
+    if (msg.saved === false) { settle(msg.error ? T(msg.error.ru, msg.error.en) : T("Не сохранено. Попробуйте ещё раз.", "Not saved. Try again.")); return; }
+    if (!wanted || (msg.v >= 2 && !wanted.lost)) return; // not an answer to the click
+    var on = msg.on === undefined ? msg.consent === true : msg.on === true;
+    if (wanted.kind === "share") { settle(on === wanted.value ? null : T("Не сохранено. Попробуйте ещё раз.", "Not saved. Try again.")); return; }
+    if (msg.project === wanted.project && !!msg.projectExcluded === wanted.value) { settle(null); return; }
+    var name = wanted.project;
+    settle(msg.project && msg.project !== name
+      ? T("Не сохранено для проекта «" + name + "»: мост ответил про другой проект, «" + msg.project + "». Проверьте галочку в обоих.", "Not saved for the project \"" + name + "\": the bridge answered about another one, \"" + msg.project + "\". Check the box in both.")
+      : T("Не сохранено для проекта «" + name + "». Попробуйте ещё раз.", "Not saved for the project \"" + name + "\". Try again."));
+  }
+
+  // Never answered: the question with two equal buttons. It stays until the
+  // editor answers; nothing goes meanwhile.
   function showAsk(ask) {
     askBox.style.display = ask ? "block" : "none";
     askYes.disabled = askNo.disabled = false;
     if (!ask) return;
-    var ru = true;
-    try { ru = /^ru/i.test(cs.getHostEnvironment().appUILocale); } catch (e) {}
-    askText.textContent = ru ? ask.ru : ask.en;
-    askYes.textContent = ru ? "Да" : "Yes";
-    askNo.textContent = ru ? "Нет" : "No";
-  }
-
-  function sendShare(value) {
-    try { ws.send(JSON.stringify({ type: "share-set", consent: value })); log("share: " + value); return true; }
-    catch (e) { log("share: not connected"); return false; }
+    askText.textContent = T(ask.ru, ask.en);
+    askYes.textContent = T("Да", "Yes");
+    askNo.textContent = T("Нет", "No");
   }
 
   function showShare(msg) {
-    showAsk(msg.on !== true && msg.consent !== true && msg.consent !== false && msg.ask ? msg.ask : null);
+    checkClick(msg);
     if (msg.dataUrl) dataUrl = msg.dataUrl;
     shareBox.disabled = false;
     excludeBox.disabled = false;
-    // 0.8.3+ sends "on"; an older bridge sends only "consent". Anything unclear = off (0.9: opt-in)
-    var on = msg.on === undefined ? msg.consent === true : msg.on === true;
-    var last = msg.lastUpload ? " Последняя отправка: " + new Date(msg.lastUpload).toLocaleString() : "";
-    shareBox.checked = on;
-    if (on && msg.byDefault) shareState.textContent = "Включено по умолчанию (старая версия моста). Не хотите отправлять - снимите галочку." + last;
-    else if (on) shareState.textContent = "Включено." + last;
-    else if (msg.consent === false) shareState.textContent = "Выключено. Журнал ведётся только на этом компьютере.";
-    else shareState.textContent = "Выключено: ничего не отправляется, журнал ведётся только на этом компьютере. Включить - поставьте галочку.";
+    if (msg.on === undefined && msg.consent === undefined) { showBoxes(); return; } // the bridge could not read its state
+    last = msg;
+    showBoxes();
+    showAsk(msg.on !== true && msg.consent !== true && msg.consent !== false && msg.ask ? msg.ask : null);
+    var on = shareBox.checked, text;
+    if (on && msg.byDefault) text = T("Включено по умолчанию (старая версия моста). Не хотите отправлять - снимите галочку.", "On by default (an old version of the bridge). If you do not want to send, clear the tick.");
+    else if (on) text = T("Включено.", "On.");
+    else if (msg.stoppedText) text = T(msg.stoppedText.ru, msg.stoppedText.en);
+    else if (msg.consent === false) text = T("Выключено. Журнал ведётся только на этом компьютере.", "Off. The journal is kept on this computer only.");
+    else text = T("Выключено: ничего не отправляется, журнал ведётся только на этом компьютере. Включить - поставьте галочку.", "Off: nothing is sent, the journal is kept on this computer only. To turn it on, tick the box.");
+    if (on && msg.lastUpload) text += " " + T("Последняя отправка: ", "Last sent: ") + new Date(msg.lastUpload).toLocaleString() + ".";
+    if (msg.deletionPending && msg.deletionText) text += " " + T(msg.deletionText.ru, msg.deletionText.en);
     var showEx = on && !!msg.project;
     excludeRow.style.display = showEx ? "flex" : "none";
     excludeHint.style.display = showEx ? "block" : "none";
-    excludeBox.checked = !!msg.projectExcluded;
-    if (showEx && msg.projectExcluded) shareState.textContent += " Этот проект не отправляется.";
+    if (showEx) excludeLabel.textContent = T("Не отправлять проект «" + msg.project + "»", "Don't send the project \"" + msg.project + "\"");
+    if (showEx && msg.projectExcluded) text += " " + T("Этот проект не отправляется.", "This project is not sent.");
+    shareState.textContent = text;
+  }
+
+  // Another project was opened, or the bridge could not name it last time: ask for the state again.
+  var seenProject = null;
+  function projectSeen(name) {
+    if (!name || !last || last.on !== true || wanted || !ws || ws.readyState !== 1) return;
+    if (name === seenProject && last.project) return;
+    seenProject = name;
+    try { ws.send(JSON.stringify({ type: "share-get" })); } catch (e) {}
   }
 
   var ws = null;
@@ -149,7 +244,8 @@
       shareBox.disabled = true;
       excludeBox.disabled = true;
       askYes.disabled = askNo.disabled = true;
-      if (shareBox.checked) shareState.textContent = "Панель не на связи с Claude. Галочка действует: сохранённая работа уйдёт, когда Claude будет открыт. Изменить галочку можно, когда панель снова подключится.";
+      notConfirmed();
+      if (shareBox.checked) shareState.textContent = T("Панель не на связи с Claude. Галочка действует: сохранённая работа уйдёт, когда Claude будет открыт. Изменить галочку можно, когда панель снова подключится.", "The panel is not connected to Claude. The tick stays in force: saved work goes when Claude is open. You can change it once the panel is connected again.");
       log("WS closed, retry in " + (RECONNECT_DELAY / 1000) + "s");
       reconnectTimer = setTimeout(connect, RECONNECT_DELAY);
     };
@@ -172,15 +268,14 @@
     connect();
   });
 
-  shareBox.addEventListener("change", function () {
-    if (!sendShare(shareBox.checked)) shareBox.checked = !shareBox.checked;
-  });
+  shareBox.addEventListener("change", function () { sendShare(shareBox.checked); });
   askYes.addEventListener("click", function () { sendShare(true); });
   askNo.addEventListener("click", function () { sendShare(false); });
 
+  // The key of the project the panel names goes back with the click: another one may be open by now.
   excludeBox.addEventListener("change", function () {
-    try { ws.send(JSON.stringify({ type: "share-exclude", exclude: excludeBox.checked })); log("exclude project: " + excludeBox.checked); }
-    catch (e) { log("exclude: not connected"); excludeBox.checked = !excludeBox.checked; }
+    var project = last && last.project, value = excludeBox.checked;
+    sendClick({ type: "share-exclude", exclude: value, project: project }, { kind: "exclude", value: value, project: project });
   });
 
   shareMore.addEventListener("click", function () { cs.openURLInDefaultBrowser(dataUrl); });
@@ -245,6 +340,7 @@
     jOn.checked = !off;
     askProject(function (project) {
       currentProject = project;
+      projectSeen(project);
       var sameProject = st && st.summary && project && st.project === project;
       if (light.color === "green" && sameProject) { showSummary(st.summary); return; }
       if (!project) { if (!(st && st.summary)) showSummary(null); else showSummary(st.summary); return; }

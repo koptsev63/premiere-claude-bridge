@@ -27,6 +27,7 @@ async function bridge(state) {
   cleanups.push(() => rmSync(box, { recursive: true, force: true }));
   const home = join(box, "home");
   mkdirSync(home);
+  writeFileSync(join(home, "update-check.json"), JSON.stringify({ at: Date.now(), release: { version: "0.0.0" } })); // no question to GitHub from a test
   if (state) writeFileSync(join(home, "share.json"), JSON.stringify(state));
   const port = await freePort();
   const transport = new StdioClientTransport({
@@ -145,7 +146,7 @@ function journalWithOrigin() {
 const base = { consent: true, installId: "i", salt: "s", sharingSince: at(0), sent: {} };
 
 test("after a yes that named it, only the bare label goes; an unknown or missing one is left out", () => {
-  const { items } = S.collect({ ...base, originSince: at(0) }, { root: journalWithOrigin() });
+  const { items } = S.collect({ ...base, consentVersion: 4, originSince: at(0) }, { root: journalWithOrigin() });
   assert.deepEqual(items.map((i) => i.origin), ["via_bridge_ai", "not_via_bridge", undefined, undefined]);
   assert.ok(!/secret|event_id|origin_reason|action_ids/.test(JSON.stringify(items)));
 });
@@ -155,15 +156,17 @@ test("a yes from before 1.1 goes on without the mark; the mark never covers work
   const old = S.collect(base, { root }).items;
   assert.equal(old.length, 4);
   assert.ok(old.every((i) => !("origin" in i)));
-  assert.deepEqual(S.collect({ ...base, originSince: at(12) }, { root }).items.map((i) => i.origin), [undefined, "not_via_bridge", undefined, undefined]);
+  assert.deepEqual(S.collect({ ...base, consentVersion: 4, originSince: at(12) }, { root }).items.map((i) => i.origin), [undefined, "not_via_bridge", undefined, undefined]);
 });
 
-test("a yes sets the start of the mark, a repeated yes keeps it, a no drops it", async () => {
+test("a yes to the text that names the mark starts it, a repeated yes keeps it, a no drops it", async () => {
   const home = mkdtempSync(join(tmpdir(), "ask-home-"));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({}) });
   S.saveState({ ...base, consentVersion: 3 }, home);
   await S.setConsent(true, { home, fetchImpl });
+  assert.equal(S.loadState(home).originSince, undefined, "a plain repeated yes does not");
+  await S.setConsent(true, { home, fetchImpl, originNamed: true });
   const first = S.loadState(home);
   assert.ok(first.originSince && first.consentVersion === 4);
   assert.equal(first.sharingSince, base.sharingSince);

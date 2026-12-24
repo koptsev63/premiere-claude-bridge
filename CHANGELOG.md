@@ -49,6 +49,11 @@ Easier to install, a journal that names edits correctly, and a no that holds.
   order no longer counts twice.
 - Auto-saves with the same file time (a copied or synced folder) are all read;
   past the sixth they used to be skipped for good.
+- Clip speed is read from Premiere and from the project file. Before, a real speed
+  change was not recorded at all, and a trim made by a script was called one.
+- If Premiere quit in the middle of a call, the bridge took the next Premiere for
+  busy and refused every call. Now the call ends at once.
+- The panel shows the question about sharing on top, where it can be seen.
 - The docs promised Premiere 2024. The panel needs 2025 (v25) or newer.
 - Windows: updates can start npm, processes are looked up with Windows tools,
   Node.js is found in more places, and the home folder is left out of an AI use

@@ -132,6 +132,7 @@ function __clipRow(c) {
   try { r.nodeId = c.projectItem ? c.projectItem.nodeId : null; } catch (e) { r.nodeId = null; }
   try { r.path = c.projectItem ? __mediaPath(c.projectItem) : ""; } catch (e) { r.path = ""; }
   try { r.disabled = c.disabled; } catch (e) {}
+  try { var sp = Math.abs(Number(c.getSpeed())); if (sp > 0) r.speed = sp; } catch (e) {}
   return r;
 }
 function __tracks(coll, kind) {
@@ -571,6 +572,7 @@ function __bstSeq(s, id, end, paths) {
         try { pi = c.projectItem; nid = pi ? pi.nodeId : null; } catch (e0) {}
         if (nid !== null && paths[nid] === undefined) { try { paths[nid] = pi.getMediaPath ? pi.getMediaPath() : ""; } catch (e1) { paths[nid] = ""; } }
         out[ci] = { name: c.name, path: nid === null ? "" : paths[nid], start: c.start.seconds, end: c.end.seconds, inPoint: c.inPoint.seconds, outPoint: c.outPoint.seconds };
+        try { var sp = Math.abs(Number(c.getSpeed())); if (sp > 0) { out[ci].speed = sp; out[ci].inPoint *= sp; out[ci].outPoint = out[ci].inPoint + (out[ci].end - out[ci].start) * sp; } } catch (e2) {} // media time, as in the project file (see snapshotJsx)
         paths.__rows++;
       }
       row[kind].push({ kind: kind, index: ti, clipCount: n, clips: out });
@@ -638,7 +640,7 @@ function __bstSame(x, y) {
       if (cx.length !== cy.length) return false;
       for (var i = 0; i < cx.length; i++) {
         var p = cx[i], q = cy[i];
-        if (p.start !== q.start || p.end !== q.end || p.inPoint !== q.inPoint || p.outPoint !== q.outPoint || p.name !== q.name || p.path !== q.path) return false;
+        if (p.start !== q.start || p.end !== q.end || p.inPoint !== q.inPoint || p.outPoint !== q.outPoint || p.speed !== q.speed || p.name !== q.name || p.path !== q.path) return false;
       }
     }
   }
@@ -720,7 +722,10 @@ function __snapTracks(coll, kind) {
     var t = coll[i], clips = [], n = t.clips.numItems;
     for (var j = 0; j < n; j++) {
       if (new Date().getTime() > __end) { __over = true; break; }
-      clips.push(__clipRow(t.clips[j]));
+      var row = __clipRow(t.clips[j]);
+      // Premiere gives the in point divided by the speed; the project file keeps media time, and so does the journal
+      if (row.speed && row.inPoint !== null) { row.inPoint *= row.speed; row.outPoint = row.inPoint + (row.end - row.start) * row.speed; }
+      clips.push(row);
       __rows++;
     }
     out.push({ kind: kind, index: i, name: t.name || "", clipCount: clips.length, clips: clips });

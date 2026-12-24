@@ -84,6 +84,11 @@ function clipRow(idx, itemId) {
   if (clip) {
     row.inPoint = sec(text(clip.body, "InPoint"));
     row.outPoint = sec(text(clip.body, "OutPoint"));
+    // Premiere writes the speed only when it is not 1, and in/out do not show it.
+    row.speed = Math.abs(Number(text(clip.body, "PlaybackSpeed") || 1)) || 1;
+    // A script that moves a clip's end leaves the out point where it was. The
+    // timeline is what plays, so the out point follows it (lib/seq.js does the same).
+    if (row.inPoint != null) row.outPoint = row.inPoint + (end - start) * row.speed;
     const mp = mediaPath(idx, clip.body);
     row.path = mp.path;
     if (!row.name) row.name = mp.title || basename(mp.path);

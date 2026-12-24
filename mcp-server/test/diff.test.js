@@ -216,3 +216,32 @@ test("3000 clips against 3000 shifted ones: every one a move, in reasonable time
   assert.equal(evs.length, 3000); assert.ok(evs.every((e) => e.type === "move" && e.frames === 30));
   assert.ok(performance.now() - t0 < 3000);
 });
+
+// ---- the real speed (measured in Premiere 26.0.2) ----------------------------
+const oneClip = (c) => ({ t: "2026-12-24T10:00:00.000Z", project: "F.prproj", sequences: [{ name: "S", sequenceID: "s", fps: 25, video: [{ kind: "video", index: 0, clips: [{ name: "a.mov", path: "/a.mov", start: 12, end: 15, inPoint: 4, outPoint: 7, ...c }] }], audio: [] }] });
+const only = (a, b) => diffSnapshots(oneClip(a), oneClip(b)).sequences.flatMap((s) => s.events);
+
+test("a script moves a clip's end and Premiere leaves the out point: a tail trim, not a speed change", () => {
+  const [e, ...rest] = only({ speed: 1 }, { speed: 1, end: 14.6, outPoint: 6.6 }); // both readers settle the out point
+  assert.equal(rest.length, 0);
+  assert.equal(e.type, "trim_tail");
+  assert.equal(e.frames, 10);
+  assert.deepEqual(only({ speed: 2, inPoint: 4, outPoint: 10 }, { speed: 2, inPoint: 4, outPoint: 8, end: 14 }).map((x) => [x.type, x.frames]), [["trim_tail", 25]], "a trim of a fast clip is a trim");
+});
+
+test("a real speed change is seen though the length stays the same", () => {
+  const [e] = only({ speed: 1 }, { speed: 2, outPoint: 10 });
+  assert.equal(e.type, "speed");
+  assert.equal(e.fromSpeed, 1); assert.equal(e.toSpeed, 2);
+  const dir = mkdtempSync(join(tmpdir(), "speed-"));
+  assert.equal(saveSnapshot(dir, oneClip({ speed: 1 })).saved, true);
+  assert.equal(saveSnapshot(dir, { ...oneClip({ speed: 2 }), t: "2026-12-24T10:01:00.000Z" }).saved, true);
+});
+
+test("the first save that carries the speed is not a change, and speed 1 keeps the old hash", () => {
+  assert.deepEqual(only({}, { speed: 2 }), []);
+  assert.deepEqual(only({ end: 14.6 }, { speed: 1, end: 14.6, outPoint: 6.6 }), [], "an out point an older version read as Premiere left it");
+  const dir = mkdtempSync(join(tmpdir(), "speed-"));
+  saveSnapshot(dir, oneClip({}));
+  assert.equal(saveSnapshot(dir, { ...oneClip({ speed: 1 }), t: "2026-12-24T10:01:00.000Z" }).saved, false);
+});

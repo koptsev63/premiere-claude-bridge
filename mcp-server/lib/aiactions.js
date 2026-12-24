@@ -279,7 +279,7 @@ export async function trackTool(name, args, { run, clientInfo, root = JR.JOURNAL
   let result, thrown = null;
   try { result = await handler(); } catch (e) { thrown = e; }
   const failed = !!thrown || !!result?.isError;
-  const timedOutCall = failed && /timed out|did not answer/i.test(thrown?.message || textOf(result));
+  const timedOutCall = failed && /timed out|did not answer|closed before it answered/i.test(thrown?.message || textOf(result));
 
   if (!(failed && !before && unreachable(thrown, result))) await quiet(async () => {
     let effects = null, project = before?.project || null, ctx = before, unscoped = false;

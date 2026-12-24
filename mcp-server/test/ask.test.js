@@ -175,3 +175,22 @@ test("a yes to the text that names the mark starts it, a repeated yes keeps it, 
   await S.setConsent(false, { home, fetchImpl });
   assert.equal(S.loadState(home).originSince, undefined);
 });
+
+test("Premiere quits in the middle of a call: the call ends at once, and the next Premiere is not refused as busy", async () => {
+  const b = await bridge({ consent: false });
+  await b.call("pr_status"); // takes the port
+  const old = new WebSocket(`ws://127.0.0.1:${b.port}`, { origin: "file://" });
+  cleanups.push(() => old.terminate());
+  old.on("message", (d) => { if (JSON.parse(d.toString()).id) old.terminate(); }); // gone without an answer
+  await new Promise((r) => old.on("open", r));
+  const t0 = Date.now();
+  await b.call("pr_status").catch(() => {});
+  assert.ok(Date.now() - t0 < 10000, "did not wait for the whole timeout");
+  const next = new WebSocket(`ws://127.0.0.1:${b.port}`, { origin: "file://" });
+  cleanups.push(() => next.terminate());
+  next.on("message", (d) => { const m = JSON.parse(d.toString()); if (m.id) next.send(JSON.stringify({ id: m.id, ok: true, result: JSON.stringify({ project: { name: "Film.prproj" } }) })); });
+  await new Promise((r) => next.on("open", r));
+  const st = await b.call("pr_status");
+  assert.equal(st.connected, true);
+  assert.equal(st.project.name, "Film.prproj");
+});

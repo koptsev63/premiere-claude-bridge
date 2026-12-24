@@ -102,12 +102,24 @@ const port = new PanelPort({
   isBusy: () => activeTools > 0 || pending.size > 0 || !!abandoned.busy(), // an abandoned script still runs: do not hand the port over
 });
 
+// The panel closed (Premiere quit, the panel was reloaded): its answers will
+// never come. Without this a request waited out its whole timeout and was then
+// taken for a script still running, and the NEXT Premiere was refused as busy.
+function panelGone(ws, forget = true) {
+  if (forget) abandoned.reset();
+  for (const [id, p] of pending) if (p.sock === ws) {
+    clearTimeout(p.timer);
+    pending.delete(id);
+    p.reject(Object.assign(new Error(`The panel closed before it answered (${p.fn}): Premiere quit or the panel was reloaded. The request may or may not have been carried out: look before you repeat it.`), { code: "PANEL_TIMEOUT", gone: true }));
+  }
+}
+
 function attachConnectionHandler(ws) {
   log("CEP panel connected");
   if (panelSocket && panelSocket !== ws) {
     log("Replacing previous panel socket");
     try { panelSocket.close(); } catch {}
-    abandoned.reset();
+    panelGone(panelSocket);
   }
   panelSocket = ws;
   sendShareState(ws);
@@ -131,7 +143,8 @@ function attachConnectionHandler(ws) {
 
   ws.on("close", () => {
     log("CEP panel disconnected");
-    if (panelSocket === ws) { panelSocket = null; abandoned.reset(); }
+    if (panelSocket === ws) panelSocket = null;
+    panelGone(ws, !panelSocket);
   });
 
   ws.on("error", (e) => log("WS client error:", e.message));
@@ -184,7 +197,7 @@ async function callPanel(fn, args = [], { timeoutMs = REQUEST_TIMEOUT_MS, probe 
         { code: "PANEL_TIMEOUT" }
       ));
     }, timeoutMs);
-    pending.set(id, { resolve, reject, timer, seq });
+    pending.set(id, { resolve, reject, timer, seq, sock, fn });
     sock.send(JSON.stringify({ id, fn, args }));
   });
 }

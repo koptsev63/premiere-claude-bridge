@@ -32,13 +32,15 @@ function contentHash(snap) {
     h.update(s.sequenceID || s.name);
     for (const t of [...(s.video || []), ...(s.audio || [])]) {
       h.update(`|${t.kind}${t.index}`);
-      for (const c of t.clips) h.update(`;${c.name}|${r3(c.start)}|${r3(c.end)}|${r3(c.inPoint)}|${r3(c.outPoint)}|${c.path}`);
+      for (const c of t.clips) h.update(`;${c.name}|${r3(c.start)}|${r3(c.end)}|${r3(c.inPoint)}|${r3(c.outPoint)}|${c.path}${sped(c)}`);
     }
     h.update(`|m${s.markers}`);
   }
   return h.digest("hex").slice(0, 16);
 }
 
+// Only a speed other than 1 enters the hash, so snapshots without one keep theirs.
+const sped = (c) => (c.speed && Math.abs(c.speed - 1) > 0.005 ? `|x${Math.round(c.speed * 100)}` : "");
 const r3 = (v) => (v == null ? "" : Math.round(v * 1000) / 1000);
 
 export function stamp(t) {
@@ -151,6 +153,7 @@ function flat(seq, kind) {
   for (const t of seq[kind] || []) for (const c of t.clips) out.push({ ...c, track: t.index, kind });
   return out;
 }
+
 
 function srcKey(c) { return c.path || c.name || ""; }
 const hasSrc = (c) => c.inPoint != null && c.outPoint != null;
@@ -423,6 +426,10 @@ function compare(a, b, kind, tol, frames, around = { prev: null, next: null }) {
   const out = [];
   const row = (type, extra) => out.push({ ...ev(type, kind, a, b, frames), fromStart: r3n(a.start), fromEnd: r3n(a.end), fromIn: r3n(a.inPoint), fromOut: r3n(a.outPoint), ...extra });
   if (a.track !== b.track) row("move_track", { fromTrack: a.track });
+  // The real speed, when both saves carry it (since 1.1): in/out do not show it.
+  if (a.speed && b.speed && Math.abs(a.speed - b.speed) > 0.005) { row("speed", { fromSpeed: r3(a.speed), toSpeed: r3(b.speed) }); return out; }
+  // One save from before 1.1, without the speed: its in/out were read in another way, so on a clip that stayed in place they prove nothing.
+  if (!a.speed !== !b.speed && zero(dStart) && zero(dEnd)) return out;
   if (zero(dStart) && zero(dEnd) && zero(dIn) && zero(dOut)) return out;
 
   const lenA = a.end - a.start, lenB = b.end - b.start, shorter = lenA - lenB;

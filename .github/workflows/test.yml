@@ -1,0 +1,76 @@
+name: Tests
+
+# The server's tests, then install.mjs for real in a sandbox: install, check,
+# uninstall, with every folder pointed at the runner's temp folder. Premiere is
+# not on the runners: that the panel opens in it is not checked here.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        node: [20, 22]
+    defaults:
+      run:
+        shell: bash # Git Bash on Windows
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: mcp-server/package-lock.json
+
+      - name: Point everything at a temp folder
+        run: |
+          node -e '
+            const { join } = require("path"), t = join(process.env.RUNNER_TEMP, "bridge box"), h = join(t, "home");
+            const adobe = process.platform === "win32" ? join(h, "AppData", "Roaming") : join(h, "Library", "Application Support");
+            console.log(Object.entries({
+              BOX_HOME: h,
+              PREMIERE_BRIDGE_HOME: join(h, ".premiere-bridge"), PREMIERE_JOURNAL_DIR: join(t, "journal"),
+              PREMIERE_PREFS_DIR: join(t, "prefs"), RESOLVE_PREFS_DIR: join(t, "resolve"),
+              PREMIERE_CEP_DIR: join(adobe, "Adobe", "CEP", "extensions"),
+              PREMIERE_BRIDGE_PORT: 39871, PREMIERE_SHARE_URL: "http://127.0.0.1:9",
+            }).map(([k, v]) => k + "=" + v).join("\n"));
+          ' >> "$GITHUB_ENV"
+
+      - name: npm ci
+        working-directory: mcp-server
+        run: npm ci
+
+      - name: npm test
+        working-directory: mcp-server
+        run: npm test
+
+      - name: Install (with a fresh npm install)
+        run: |
+          rm -rf mcp-server/node_modules
+          node install.mjs --home "$BOX_HOME"
+          git diff --exit-code
+
+      - name: Check
+        run: node mcp-server/server.js --check
+
+      - name: Uninstall
+        run: |
+          node install.mjs --home "$BOX_HOME" --uninstall
+          node -e '
+            const fs = require("fs"), { join } = require("path");
+            if (fs.readdirSync(process.env.PREMIERE_CEP_DIR).length) throw new Error("the panel is still there");
+            if (!fs.existsSync(join("cep-extension", "index.html"))) throw new Error("uninstall touched the bridge folder");
+          '

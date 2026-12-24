@@ -9,7 +9,7 @@
     "premiere-claude-bridge": "./server.js"
   },
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"

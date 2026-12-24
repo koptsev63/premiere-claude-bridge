@@ -22,6 +22,7 @@ import { promisify } from "node:util";
 import { isReadOnlyJsx } from "./evalcode.js";
 import * as J from "./seq.js";
 import * as JR from "./journal.js";
+import { listBridgeProcesses, psEnv } from "./presence.js";
 import { appendAction, appendUnrouted, closeAction, markTrackingStarted as mark, openAction, readOldSessions, SERVER_PREFIX, writeOldSessions } from "./origin.js";
 
 // atomic     pr_eval_jsx: logged by runEval, inside one script
@@ -48,6 +49,7 @@ export const NOT_TIMELINE_TOOLS = new Set([
   "pr_set_playhead", "pr_export_ame", "pr_list_video_effects", "pr_ping", "pr_dialog_check", "pr_probe_media", "pr_import_media",
   "pr_list_markers", "pr_open_sequences", "pr_activate_sequence", "pr_get_timeline", "pr_get_inout", "pr_move_to_bin", "pr_list_bin",
   "pr_save_project", "pr_journal_snapshot", "pr_journal_report", "pr_journal_verify", "pr_journal_cuesheet", "pr_journal_declare", "pr_share", "pr_update_bridge",
+  "pr_install_panel",
 ]);
 
 const STATE_TIMEOUT_MS = 20_000;
@@ -83,8 +85,9 @@ const quiet = async (fn) => { try { return await fn(); } catch { return null; } 
 
 const execFileP = promisify(execFile);
 
-export async function listBridgeServers() {
-  const { stdout } = await execFileP("ps", ["-axo", "pid=,lstart=,command="], { maxBuffer: 8 * 1024 * 1024 });
+export async function listBridgeServers({ platform = process.platform, exec = execFileP } = {}) {
+  if (platform === "win32") return (await listBridgeProcesses({ exec, platform })).filter((p) => p.kind === "server").map(({ pid, started }) => ({ pid, started }));
+  const { stdout } = await exec("ps", ["-axo", "pid=,lstart=,command="], { maxBuffer: 8 * 1024 * 1024, env: psEnv() });
   const out = [];
   for (const line of stdout.split("\n")) {
     const m = line.match(/^\s*(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+(.*)$/);

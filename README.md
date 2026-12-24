@@ -13,7 +13,7 @@ The record says what it saw and what it did not see: saves it could read, gaps b
 
 ## Make the record for a finished film
 
-You need Node.js 20 or newer and a clone of this repo (`cd mcp-server && npm install`). Neither Premiere nor Resolve has to be running.
+You need Node.js 20 or newer and a clone of this repo (`cd mcp-server && npm install`; `node install.mjs` does it too). Neither Premiere nor Resolve has to be running.
 
 ```bash
 # Premiere: the project's Auto-Save folder, or one or more .prproj files
@@ -50,23 +50,31 @@ The rest of this page is the tool the record grew out of: an AI assistant editor
 
 *Recorded live in Premiere Pro and replayed at speed: 41 tool calls in three minutes. Claude imports 16 shots and a music track, lays the shots on the beat as colour-coded blocks, mixes the sound, exports and measures the result. Two gates fail: loudness is at -18 LUFS and two cuts miss the hit by under three frames. It fixes both in the timeline and measures again until every gate passes. Then it grades with Lumetri, keyframes a push-in and builds a 9:16 reel with captions and a 15-second teaser. The Premiere window is the raw recording; the log panel on the left and the step captions were added in the edit. [Watch the mp4 with sound](docs/demo/full-pipeline.mp4).*
 
-## Install in one sentence
+## Install
 
-Open Claude Code (the Code tab of the Claude desktop app works) and send it this:
+You need Premiere Pro 2025 (v25) or newer, or DaVinci Resolve Studio, and a Claude or Codex subscription. The steps below are for Premiere on a Mac or a Windows PC. Tested on macOS. On Windows nobody has confirmed them with a real Premiere yet: if you try, please [tell us how it went](https://github.com/koptsev63/premiere-claude-bridge/issues).
+
+1. Install **Node.js** from [nodejs.org](https://nodejs.org): the big button with the LTS version (20 or newer).
+2. Download [the project as a ZIP](https://github.com/koptsev63/premiere-claude-bridge/archive/refs/heads/main.zip) and unpack it into your home folder, where it can stay. The bridge runs from this folder. Not into Downloads, Desktop or Documents. (If you use git, clone it instead: a clone updates itself.)
+3. Open a **new** Terminal window (on Windows: PowerShell). Type `node` and a space, drag the file `install.mjs` from the folder into the window, press Enter.
+4. Quit Premiere and Claude completely and open them again.
+5. In Premiere open **Window > Extensions > Claude Bridge** and wait for the green "Connected to Claude". Start a **new** chat and ask: "Check the connection to Premiere."
+
+The installer says every step before it does it. It downloads the server's libraries, links the panel into Premiere's extensions folder, allows Premiere to load unsigned panels, adds the bridge to Claude Code and tests the server. A panel folder that is already there is moved to a backup. `node install.mjs --dry-run` only says what it would do, `node install.mjs --uninstall` takes it out again.
+
+Keep the Claude session open while you edit: the bridge lives inside it.
+
+**Or let Claude do it.** Open Claude Code (the Code tab of the Claude desktop app works) and send it this:
 
 ```
 Install premiere-claude-bridge from github.com/koptsev63/premiere-claude-bridge following its README, and take me to the green "Connected" label in Premiere.
 ```
 
-Claude clones the repo, sets everything up and tells you when to restart Premiere. Then:
+**Or no terminal at all, in the Claude Desktop app.** Double-click the `.mcpb` file from the [releases page](https://github.com/koptsev63/premiere-claude-bridge/releases/latest), then ask Claude: "Install the Premiere panel." It says what it will change, does it after your yes, and tells you to restart Premiere. The panel is inside the file in releases after 1.0.0.
 
-1. In Premiere open **Window → Extensions → Claude Bridge**. The panel should say "Connected to Claude".
-2. Start a **new** chat and ask: "Check the connection to Premiere."
-3. Keep that Claude session open while you edit.
+**DaVinci Resolve Studio** has no panel. Set **Preferences > System > General > External scripting using** to **Local**, restart Resolve, and ask Claude to set the project up for Resolve.
 
-On DaVinci Resolve Studio there is no panel. Set **Preferences → System → General → External scripting using** to **Local**, restart Resolve, and ask Claude to set the project up for Resolve.
-
-You need Premiere Pro 2024 or newer, or DaVinci Resolve Studio, and a Claude or Codex subscription. Tested on macOS. Windows has install steps but nobody has confirmed them yet. Prefer to do it by hand? See [Manual install](#manual-install).
+Something does not work, or you prefer to do it by hand: [Manual install](#manual-install) and [docs/install.md](docs/install.md).
 
 ## For editors (Russian-speaking users)
 
@@ -170,7 +178,7 @@ There are about fifteen Premiere MCP servers on GitHub now, and several for Reso
 **Where the others are ahead**
 
 - **Typed timeline tools.** [hetpatel-11/Adobe_Premiere_Pro_MCP](https://github.com/hetpatel-11/Adobe_Premiere_Pro_MCP) and [leancoderkavy/premiere-pro-mcp](https://github.com/leancoderkavy/premiere-pro-mcp) ship hundreds of typed tools for effects, keyframes, transitions and multicam. Here those go through `pr_eval_jsx`.
-- **Install.** They have npm packages and installers. This repo is a clone and a symlink.
+- **Install.** They have npm packages. This is a folder with an install script, or a `.mcpb` file for Claude Desktop.
 - **UXP.** Both have a UXP preview. This panel is CEP only.
 - **Resolve depth.** [samuelgursky/davinci-resolve-mcp](https://github.com/samuelgursky/davinci-resolve-mcp) covers Fusion, Fairlight and the free edition. This project needs Resolve Studio and is tested on macOS.
 
@@ -183,7 +191,7 @@ There are about fifteen Premiere MCP servers on GitHub now, and several for Reso
 | **Work before the timeline** | Auto-log of raw footage, offline transcript, dead-air removal, two rough-cut variants, subtitles |
 | **An editing method** | Walter Murch's Rule of Six as decision rules in `skills/film-editing/SKILL.md` |
 | **One brain, two editors** | The same cut list goes to Premiere or Resolve |
-| **Small surface** | 35 tools, one of them the escape hatch `pr_eval_jsx`: a few dozen, not hundreds, so the model does not need a tool search to find its way |
+| **Small surface** | 39 tools, one of them the escape hatch `pr_eval_jsx`: a few dozen, not hundreds, so the model does not need a tool search to find its way |
 
 If you need an agent that can reach every button in Premiere, pick one of the big servers. If you want an assistant editor for documentary material that checks its own output and follows your manual changes, this one is for you.
 
@@ -220,53 +228,70 @@ Position it as: **senior assistant editor + automation, not director's editor.**
 You pick one **agent** and one **NLE** - the bridge connects them:
 
 - **Agent:** [Claude Code](https://claude.ai/download) **or** OpenAI **Codex** (both speak MCP) - or any MCP-compatible client
-- **NLE:** **Adobe Premiere Pro 2024+** **or** **DaVinci Resolve _Studio_** (the paid Studio - the free edition has no scripting API or stabilizer). Premiere runs on macOS/Windows; the Resolve path is tested on macOS.
-- **Node.js 20+** for the MCP server
-- **Python 3.11+** + **ffmpeg** for the analysis tools (camera-shake + horizon need OpenCV: `pip install opencv-python-headless`)
+- **NLE:** **Adobe Premiere Pro 2025 (v25) or newer** **or** **DaVinci Resolve _Studio_** (the paid Studio - the free edition has no scripting API or stabilizer). Premiere runs on macOS/Windows; the Resolve path is tested on macOS.
+- **Node.js 20+** for the MCP server, from [nodejs.org](https://nodejs.org)
+- Optional: **Python 3.11+** and **ffmpeg** for the analysis tools (step 4). The bridge works without them.
 
 You drive it by **talking in plain language** - no commands to memorize. The terminal is only for the one-time install.
 
-### 1. Clone and install
+### The short way
 
 ```bash
 git clone https://github.com/koptsev63/premiere-claude-bridge.git
 cd premiere-claude-bridge
-cd mcp-server && npm install && cd ..
+node install.mjs
 ```
 
-### 2. Register the MCP server
+Then restart Premiere and Claude, and open **Window > Extensions > Claude Bridge**. The steps below do the same by hand.
 
-Add to your `~/.claude.json` (Claude Code) or your client's MCP config:
+### 1. Download and install the libraries
 
-```json
-{
-  "mcpServers": {
-    "premiere": {
-      "command": "node",
-      "args": ["/absolute/path/to/premiere-claude-bridge/mcp-server/server.js"]
-    }
-  }
-}
-```
-
-### 3. Install the CEP panel into Premiere
-
-**macOS:**
 ```bash
-defaults write com.adobe.CSXS.11 PlayerDebugMode 1
-defaults write com.adobe.CSXS.12 PlayerDebugMode 1
-ln -sf "$(pwd)/cep-extension" \
-  ~/Library/Application\ Support/Adobe/CEP/extensions/com.koptsev.claude-bridge
+git clone https://github.com/koptsev63/premiere-claude-bridge.git
+cd premiere-claude-bridge/mcp-server
+npm install --no-save
+cd ..
 ```
 
-**Windows (PowerShell admin):**
+On Windows PowerShell write `npm.cmd` instead of `npm`. If `node` or `npm` is "not recognized" right after installing Node.js, open a new terminal window.
+
+### 2. Add the bridge to Claude Code
+
+Run this in the `premiere-claude-bridge` folder.
+
+macOS:
+```bash
+claude mcp add --scope user premiere -- node "$(pwd)/mcp-server/server.js"
+```
+
+Windows (PowerShell):
 ```powershell
-New-ItemProperty -Path "HKCU:\Software\Adobe\CSXS.11" -Name PlayerDebugMode -Value 1 -PropertyType String -Force
-New-ItemProperty -Path "HKCU:\Software\Adobe\CSXS.12" -Name PlayerDebugMode -Value 1 -PropertyType String -Force
-mklink /D "$env:APPDATA\Adobe\CEP\extensions\com.koptsev.claude-bridge" "$(Get-Location)\cep-extension"
+claude mcp add --scope user premiere '--' node "$PWD\mcp-server\server.js"
+```
+
+Another MCP client: add a server named `premiere` with the command `node` and the full path of `mcp-server/server.js` as its argument.
+
+### 3. Put the panel into Premiere
+
+Run this in the `premiere-claude-bridge` folder.
+
+macOS:
+```bash
+defaults write com.adobe.CSXS.12 PlayerDebugMode 1
+mkdir -p ~/Library/Application\ Support/Adobe/CEP/extensions
+ln -sfn "$(pwd)/cep-extension" ~/Library/Application\ Support/Adobe/CEP/extensions/com.koptsev.claude-bridge
+```
+
+Windows (PowerShell, an ordinary window, no administrator rights):
+```powershell
+reg add HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
+New-Item -ItemType Directory -Force "$env:APPDATA\Adobe\CEP\extensions"
+New-Item -ItemType Junction -Path "$env:APPDATA\Adobe\CEP\extensions\com.koptsev.claude-bridge" -Target "$PWD\cep-extension"
 ```
 
 Then, once: `node mcp-server/recorder.js config` (tells the journal recorder where the bridge and node are; a Claude session with the bridge writes the same file on start).
+
+`node mcp-server/server.js --check` says what is ready and what is missing.
 
 Restart Premiere → **Window → Extensions → Claude Bridge** → green "Connected to Claude". The Journal light at the top turns green within a minute of opening a saved project.
 
@@ -277,6 +302,8 @@ Restart Premiere → **Window → Extensions → Claude Bridge** → green "Conn
 3. **Ask for a health check first:** "Use `pr_status` to check the bridge." A reply with your Premiere version and project name means everything is wired up.
 
 ### 4. (Optional) Enable the analysis tools
+
+Python 3.11+, ffmpeg and yt-dlp. With [Homebrew](https://brew.sh) on a Mac:
 
 ```bash
 pip install -U pillow opencv-python-headless openai-whisper
@@ -314,6 +341,7 @@ brew install yt-dlp ffmpeg          # macOS
 | `pr_get_timeline` / `pr_get_inout` | Any sequence's clips with borders in seconds; the render range after a manual trim |
 | `pr_delete_sequence` / `pr_move_to_bin` / `pr_list_bin` / `pr_save_project` | Project housekeeping |
 | `pr_build_sequences` | Many sequences from one spec: import, create, motion, keyframes, markers, open |
+| `pr_install_panel` | Put the panel into Premiere, or update it. Says what it will change first, does it after a yes |
 | `pr_share` / `pr_update_bridge` | Help train the assistant (off unless the editor opts in, since 0.9; see [DATA.md](DATA.md)); update in one sentence: "update the bridge" |
 | `pr_journal_snapshot` / `pr_journal_report` / `pr_journal_verify` / `pr_journal_cuesheet` / `pr_journal_declare` | The editor's journal (0.7): snapshots of every sequence, diffs as editing decisions, the hand report; the hash-chain check and the AI cue sheet export (0.9); the AI use record for a finished film, from its saved states, and its integrity check (1.0) |
 

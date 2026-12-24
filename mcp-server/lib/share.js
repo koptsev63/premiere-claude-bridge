@@ -787,8 +787,12 @@ export async function importNewAutosaves({ home = HOME, root = JR.JOURNAL_ROOT, 
   }
   fresh.sort((a, b) => a.m - b.m); // oldest first, so every diff runs forward
   let files = 0, events = 0, left = 0, failed = 0, lastFail = null;
+  const readAt = {}; // folder -> file time of the last save read from it
   for (const { f, m, key, resolve } of fresh) {
-    if (files >= limit) { left++; continue; }
+    // Saves of one folder with the same file time (a copied or synced folder) go in one
+    // round: autosaveSeen keeps only the time, so the ones left over would never be read.
+    if (files >= limit && readAt[key] !== m) { left++; continue; }
+    readAt[key] = m;
     await yieldNow();
     if (resolve) {
       // Kept out by name: not even journalled, and the next save after it is let

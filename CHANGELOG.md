@@ -47,6 +47,8 @@ Easier to install, a journal that names edits correctly, and a no that holds.
 - The panel names the project it keeps out and says when a click was not saved.
 - An interrupted send continues where it stopped. A Premiere save read out of
   order no longer counts twice.
+- Auto-saves with the same file time (a copied or synced folder) are all read;
+  past the sixth they used to be skipped for good.
 - The docs promised Premiere 2024. The panel needs 2025 (v25) or newer.
 - Windows: updates can start npm, processes are looked up with Windows tools,
   Node.js is found in more places, and the home folder is left out of an AI use

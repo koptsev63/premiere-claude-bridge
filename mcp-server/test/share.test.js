@@ -148,6 +148,7 @@ test("autosaves are read a few per round, and keep being read into the journal a
   const auto = join(proj, "Adobe Premiere Pro Auto-Save");
   mkdirSync(auto);
   for (let i = 0; i < 9; i++) writeFileSync(join(auto, `film--x-2026-11-02_10-0${i}-00.prproj`), "not a project");
+  readdirSync(auto).sort().forEach((n, i) => utimesSync(join(auto, n), new Date(Date.now() + 1000 * (i + 1)), new Date(Date.now() + 1000 * (i + 1))));
   S.rememberProject(join(proj, "film.prproj"), home);
   const r1 = await S.importNewAutosaves({ home, root, limit: 6 });
   assert.equal(r1.files, 6);
@@ -162,6 +163,18 @@ test("autosaves are read a few per round, and keep being read into the journal a
   utimesSync(late, new Date(Date.now() + 60000), new Date(Date.now() + 60000));
   const r4 = await S.importNewAutosaves({ home, root });
   assert.equal(r4.files, 1, "the local journal does not depend on sharing");
+});
+
+test("autosaves with one and the same file time are all read, however many", async () => {
+  const { home, root } = fixture();
+  await S.setConsent(true, { home });
+  const auto = join(mkdtempSync(join(tmpdir(), "proj-")), "Adobe Premiere Pro Auto-Save"), when = new Date(Date.now() + 5000);
+  mkdirSync(auto);
+  for (let i = 0; i < 9; i++) { const f = join(auto, `film--x-2026-11-02_10-0${i}-00.prproj`); writeFileSync(f, "not a project"); utimesSync(f, when, when); }
+  S.rememberProject(join(auto, "..", "film.prproj"), home);
+  let read = 0;
+  for (let i = 0; i < 3; i++) read += (await S.importNewAutosaves({ home, root, limit: 6 })).files;
+  assert.equal(read, 9);
 });
 
 // ---- 0.8.2 -----------------------------------------------------------------

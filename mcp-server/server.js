@@ -7,7 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, extname, basename } from "node:path";
+import { isAbsolute, extname, basename, resolve } from "node:path";
 import { z } from "zod";
 import { PanelPort } from "./lib/port.js";
 import { PanelQueue } from "./lib/panelqueue.js";
@@ -22,6 +22,7 @@ import * as share from "./lib/share.js";
 import * as upd from "./lib/update.js";
 import * as aiLog from "./lib/aiactions.js";
 import * as JR from "./lib/journal.js";
+import * as panelSetup from "./lib/panel-install.js";
 import { writeBridgeConfig } from "./lib/recorder.js";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,6 +36,51 @@ const WS_PORT = Number(process.env.PREMIERE_BRIDGE_PORT || 9876);
 const REQUEST_TIMEOUT_MS = 60_000;
 // The panel retries its connection every 2 s; give it a few rounds after we take the port.
 const PANEL_WAIT_MS = Number(process.env.PREMIERE_BRIDGE_PANEL_WAIT_MS || 8000);
+
+// ---- the panel in Premiere: is it installed? ---------------------------------
+
+const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
+const bundledPanel = panelSetup.sourcePanel(SERVER_DIR);
+const panelPlace = panelSetup.panelPaths({ source: bundledPanel?.dir || null });
+const installer = [resolve(SERVER_DIR, "..", "install.mjs")].find((f) => bundledPanel?.kind === "clone" && existsSync(f)) || null;
+
+function whyNoPanel() {
+  try {
+    const info = panelSetup.inspectPanel(panelPlace, { version: VERSION });
+    return panelSetup.whyNoPanel(info, { debug: panelSetup.readDebug(panelPlace), version: VERSION, installer });
+  } catch (e) { return `could not check whether the panel is installed (${e.message}). In Premiere: Window > Extensions > Claude Bridge`; }
+}
+
+// `node server.js --check`: what is ready and what is not, in words. Starts
+// nothing, writes nothing. Exit code 0 = ready, 1 = something to fix.
+async function check() {
+  const lines = [], fix = [];
+  const node = process.versions.node;
+  lines.push(`Bridge:  ${VERSION} (${SERVER_DIR})`);
+  lines.push(`Node:    ${node}${Number(node.split(".")[0]) >= 20 ? "" : " - too old"}`);
+  if (Number(node.split(".")[0]) < 20) fix.push("Install Node.js 20 or newer (the LTS version) from https://nodejs.org");
+  const info = panelSetup.inspectPanel(panelPlace, { version: VERSION });
+  lines.push(`Panel:   ${info.installed ? "installed" : "NOT installed"} (${info.at}${info.target ? ` -> ${info.target}` : ""})`);
+  const debug = panelSetup.readDebug(panelPlace);
+  lines.push(`Unsigned panels in Premiere: ${debug === null ? "not checked" : debug ? "allowed" : "NOT allowed"}`);
+  if (!info.installed || debug === false) fix.push(installer ? `Run: node "${installer}"` : "Ask Claude: install the Premiere panel (pr_install_panel)");
+  const stale = panelSetup.panelUpdateNote(info, VERSION);
+  if (stale) lines.push(`         ${stale}`);
+  const holder = await new PanelPort({ host: WS_HOST, port: WS_PORT, version: VERSION }).request("GET", "/bridge");
+  const bridge = holder.json?.bridge === "premiere-claude-bridge";
+  const free = holder.status === 0 && /ECONNREFUSED/.test(holder.error || "");
+  lines.push(`Port:    ${WS_PORT} ${free ? "free (no bridge is running now)" : bridge ? `used by a running bridge ${holder.json.version} (pid ${holder.json.pid}), as it should be` : "used by ANOTHER program"}`);
+  if (!free && !bridge) fix.push(`Something else uses port ${WS_PORT}. Close that program, or restart the computer`);
+  let sharing;
+  try { sharing = share.consentStatus().on ? "on" : "off"; } catch (e) { sharing = `unknown (${e.message})`; }
+  lines.push(`Sharing the journal: ${sharing}`);
+  lines.push("", ...(fix.length ? ["To fix:", ...fix.map((f, i) => `${i + 1}. ${f}`)] : ["Ready. Open the panel in Premiere: Window > Extensions > " + info.menu]));
+  await new Promise((done) => process.stdout.write(lines.join("\n") + "\n", done));
+  return fix.length ? 1 : 0;
+}
+if (process.argv.includes("--check")) {
+  process.exit(await check().catch((e) => { process.stderr.write(`check failed: ${e.message}\n`); return 1; }));
+}
 
 let panelSocket = null;
 let activeTools = 0; // tool calls in progress: while > 0 we do not hand the port over
@@ -120,8 +166,7 @@ async function ensurePanel() {
   sock = getActiveSocket();
   if (sock) return sock;
   throw new Error(
-    `Premiere panel not connected: this session holds port ${WS_PORT}, but the panel did not ` +
-    `connect within ${PANEL_WAIT_MS / 1000}s. In Premiere: Window > Extensions > Claude Bridge`
+    `Premiere panel not connected (waited ${PANEL_WAIT_MS / 1000}s on port ${WS_PORT}): ${whyNoPanel()}`
   );
 }
 
@@ -832,6 +877,23 @@ tool(
     if (auto !== undefined) return ok({ ...upd.setAuto(auto), say: auto ? "Мост будет обновляться сам." : "Мост больше не обновляется сам; обновить можно словами «обнови мост»." });
     if (check) return ok(await upd.updateInfo(VERSION, { force: true }));
     return ok(await upd.updateBridge(VERSION));
+  }
+);
+
+// The panel that comes with this bridge. A Claude Desktop bundle brings a new
+// one with each update, but Premiere keeps its copy: say so in the description,
+// which Claude reads at the start of every session.
+let panelNote = null;
+try { panelNote = panelSetup.panelUpdateNote(panelSetup.inspectPanel(panelPlace, { version: VERSION }), VERSION); } catch {}
+
+tool(
+  "pr_install_panel",
+  "Install or update the Claude Bridge panel in Premiere Pro 2025 or newer (when a tool says the panel is not installed, or the editor asks). The first call changes nothing: it returns exactly what will change (the panel folder, the PlayerDebugMode setting that lets Premiere load an unsigned panel). Tell the editor, and only after their yes call again with confirm=true. A panel folder that is already there is moved to a backup first; a link to another copy of the bridge is left alone unless the editor asks for replace=true. Afterwards the editor restarts Premiere and opens Window > Extensions > Claude Bridge." + (panelNote ? ` NOW: ${panelNote}` : ""),
+  { confirm: z.boolean().optional().describe("true = do it; only after the editor agreed to the described changes"),
+    replace: z.boolean().optional().describe("true = also replace a link to another copy of the bridge, or a newer panel; only if the editor asked for it") },
+  async ({ confirm, replace }) => {
+    const r = panelSetup.installPanelTool({ confirm, replace }, { L: panelPlace, kind: bundledPanel?.kind, version: VERSION });
+    return r.ok ? ok(r) : err(r);
   }
 );
 

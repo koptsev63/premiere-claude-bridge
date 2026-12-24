@@ -1,74 +1,104 @@
 # Install - detailed walkthrough
 
-The one-sentence install at the top of the [README](../README.md#install-in-one-sentence) covers the happy path, and [Manual install](../README.md#manual-install) lists the steps. This file is the long version: per-OS notes, troubleshooting, and what to do when something doesn't work.
+The short version is in the [README](../README.md#install). This file is the long version: the installer, the same steps by hand on each system, troubleshooting, and what to do when something doesn't work.
 
 ---
 
 ## Supported environments
 
-| Component | Tested | Likely-works | Won't work |
+| Component | Tested | Should work, not confirmed | Won't work |
 |---|---|---|---|
-| **OS** | macOS 14+ (Sonoma, Sequoia) | Windows 11 + WSL for Python parts | Linux (Premiere is macOS/Windows only) |
-| **Premiere Pro** | 2026 (v25), 2025 (v24) | 2024 (v23) | ≤ 2023 - CEP 12 host required |
-| **Node.js** | 20.x, 22.x | 18.x | < 18 |
-| **Python** | 3.11, 3.12, 3.14 | 3.10 | < 3.10 (tomllib & syntax) |
-| **Claude client** | Claude Code 2.1+ | any MCP-compatible client | clients without `stdio` transport |
+| **OS** | macOS 14+ | Windows 10 and 11 | Linux (Premiere is macOS/Windows only) |
+| **Premiere Pro** | 2026 (v26) | 2025 (v25) | 2024 (v24) and older: the panel does not appear |
+| **Node.js** | 24, 26 | 20, 22 | older than 20 |
+| **Claude client** | Claude Code 2.1+ | any MCP client with `stdio` | clients without `stdio` |
+| **Python** (optional) | 3.11 and newer | 3.10 | older than 3.10 |
+
+Python, ffmpeg and yt-dlp are only for the analysis tools (logging footage, transcription). The bridge itself needs Node.js and nothing else.
 
 If you're on Linux: the analysis tools (`analyze_clips.py`, `horizon_detect.py`, `/watch`) work fine standalone - but the bridge itself talks to Premiere, and Premiere doesn't run on Linux.
 
 ---
 
-## macOS (full setup)
+## The installer (macOS and Windows)
+
+1. Install Node.js from [nodejs.org](https://nodejs.org): the LTS version, 20 or newer.
+2. Get the project: [download the ZIP](https://github.com/koptsev63/premiere-claude-bridge/archive/refs/heads/main.zip) and unpack it, or `git clone https://github.com/koptsev63/premiere-claude-bridge.git`. Put the folder where it can stay, for example in your home folder: the panel and Claude use it from there. Downloads, Desktop and Documents are bad places: macOS guards them, and on Windows OneDrive may move them.
+3. Open a **new** terminal window (Terminal on a Mac, PowerShell on Windows; a window opened before Node.js was installed does not know it). Type `node` and a space, drag `install.mjs` into the window, press Enter.
+4. Quit Premiere and Claude completely and open them again.
+5. In Premiere: Window > Extensions > Claude Bridge. In Claude: a new chat.
+
+What it does, in this order, saying each step first:
+
+- downloads the server's libraries (`npm install`), if they are not there yet;
+- links the panel into Premiere's extensions folder (on Windows a junction, no administrator rights needed; if a link is not possible, a copy);
+- sets `PlayerDebugMode` for CEP 12: without it Premiere does not load a panel that Adobe has not signed. It applies to all CEP 12 panels of your user;
+- writes `~/.premiere-bridge/config.json`, so the panel finds the bridge and Node.js;
+- adds the bridge to Claude Code, for all projects. If there is no `claude` command, it prints what to do instead;
+- starts the server on a spare port and asks it for its tools.
+
+What it does not do: overwrite. A panel folder that is already there moves to `~/.premiere-bridge/panel-backups/`. A link to another copy of the bridge, or a `premiere` entry in Claude that points to one, stays as it is and is reported.
+
+| Command | What it does |
+|---|---|
+| `node install.mjs` | Install. Run it again any time to repair, or after unpacking a new ZIP |
+| `node install.mjs --dry-run` | Say every step, change nothing |
+| `node install.mjs --replace` | Also replace another copy of the bridge |
+| `node install.mjs --copy` | Copy the panel instead of linking it |
+| `node install.mjs --uninstall` | Remove the panel and the Claude Code entry. Your journal stays |
+
+---
+
+## macOS by hand
 
 ```bash
-# 1. System binaries
-brew install node ffmpeg yt-dlp python@3.12
+# 1. Node.js 20 or newer: install it from https://nodejs.org, then open a new Terminal window
+node -v
 
-# 2. Clone
-cd ~/Dev    # or wherever
+# 2. Download
+cd ~
 git clone https://github.com/koptsev63/premiere-claude-bridge.git
 cd premiere-claude-bridge
 
-# 3. MCP server
+# 3. The server's libraries
 cd mcp-server
-npm install
+npm install --no-save
 cd ..
 
-# 4. Python venv for analysis tools
-cd skills/film-editing/tools
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-cd ../../..
+# 4. Add the bridge to Claude Code, for all projects
+claude mcp add --scope user premiere -- node "$(pwd)/mcp-server/server.js"
 
-# 4b. Optional: packages for the dailies-prep / nle-handoff add-ons (0.8.4)
-# skills/film-editing/tools/.venv/bin/pip install numpy av Pillow pyaaf2 pyavb
-
-# 5. Register with Claude Code - edit ~/.claude.json
-# Add the "premiere" MCP server entry (see README Quickstart step 2)
-
-# 6. Allow unsigned CEP extensions + symlink the panel
-defaults write com.adobe.CSXS.11 PlayerDebugMode 1
+# 5. Allow unsigned panels, link the panel
 defaults write com.adobe.CSXS.12 PlayerDebugMode 1
-ln -sf "$(pwd)/cep-extension" \
-  ~/Library/Application\ Support/Adobe/CEP/extensions/com.koptsev.claude-bridge
+mkdir -p ~/Library/Application\ Support/Adobe/CEP/extensions
+ln -sfn "$(pwd)/cep-extension" ~/Library/Application\ Support/Adobe/CEP/extensions/com.koptsev.claude-bridge
 
-# 6b. Tell the journal recorder where the bridge and node are (once; the
-#     MCP server rewrites the same file on every start)
+# 6. Tell the journal recorder where the bridge and node are (once; the
+#    MCP server rewrites the same file on every start)
 node mcp-server/recorder.js config
 
-# 7. Restart Premiere → Window → Extensions → Claude Bridge
+# 7. Look at the result
+node mcp-server/server.js --check
 ```
+
+8. Quit Premiere and open it again: Window > Extensions > Claude Bridge.
+
+If `com.koptsev.claude-bridge` is already a real folder there, not a link, `ln` puts the link inside it. Move that folder away first (not to another place inside `extensions`).
 
 ### macOS troubleshooting
 
 **Panel doesn't appear under Window → Extensions:**
-- Confirm `defaults read com.adobe.CSXS.12 PlayerDebugMode` returns `1`. If not, the `defaults write` didn't take - check you wrote both `CSXS.11` and `CSXS.12`.
+- Premiere has to be 2025 (v25) or newer.
+- Confirm `defaults read com.adobe.CSXS.12 PlayerDebugMode` returns `1`. If not, run the `defaults write` line again.
 - Restart Premiere fully (Quit, not just close window).
 - If the symlink is broken: `ls -l ~/Library/Application\ Support/Adobe/CEP/extensions/com.koptsev.claude-bridge` should show `→ /your/path/cep-extension`.
 
 **Panel says "Disconnected - retrying":**
 - The MCP server isn't running. Check Claude Code's MCP status (`/mcp`) - there should be a "premiere" entry as ready.
 - Port 9876 with several sessions: the session that calls a tool takes the port over (0.5.0+). If a tool says the port is held by a pid that "does not hand it over", that is a bridge from before 0.5.0 or another program: restart that Claude session or stop the pid. Meanwhile `node mcp-server/pk.js info` reaches Premiere through the panel's debug port (see "Direct path" in the README).
+
+**`command not found: node` or `npm`:**
+- Open a new Terminal window: one that was open before Node.js was installed does not know it.
 
 **Installed fine, but Claude does not see Premiere:**
 - Open a **new** chat. A session loads MCP servers only at start, so the chat that ran the install has no `premiere` tools.
@@ -80,62 +110,99 @@ node mcp-server/recorder.js config
 
 ---
 
-## Windows (PowerShell as Admin)
+## Windows by hand (PowerShell, an ordinary window)
+
+Nobody has confirmed these steps with a real Premiere on Windows yet. Administrator rights are not needed.
 
 ```powershell
-# 1. System binaries (via winget or chocolatey)
-winget install --id OpenJS.NodeJS.LTS
-winget install --id Gyan.FFmpeg
-winget install --id yt-dlp.yt-dlp
-winget install --id Python.Python.3.12
+# 1. Node.js 20 or newer: install it from https://nodejs.org (or: winget install --id OpenJS.NodeJS.LTS),
+#    then CLOSE this window and open a new one
+node -v
 
-# 2. Clone
-cd $env:USERPROFILE\Dev
+# 2. Download (needs git; or unpack the ZIP into your user folder)
+cd $env:USERPROFILE
 git clone https://github.com/koptsev63/premiere-claude-bridge.git
 cd premiere-claude-bridge
 
-# 3. MCP server
-cd mcp-server; npm install; cd ..
+# 3. The server's libraries (npm.cmd: PowerShell may refuse to run plain "npm")
+cd mcp-server
+npm.cmd install --no-save
+cd ..
 
-# 4. Python venv
+# 4. Add the bridge to Claude Code, for all projects
+claude mcp add --scope user premiere '--' node "$PWD\mcp-server\server.js"
+
+# 5. Allow unsigned panels, link the panel
+reg add HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
+New-Item -ItemType Directory -Force "$env:APPDATA\Adobe\CEP\extensions"
+New-Item -ItemType Junction -Path "$env:APPDATA\Adobe\CEP\extensions\com.koptsev.claude-bridge" -Target "$PWD\cep-extension"
+
+# 6. Tell the journal recorder where the bridge and node are
+node mcp-server\recorder.js config
+
+# 7. Look at the result
+node mcp-server\server.js --check
+```
+
+8. Quit Premiere and open it again: Window > Extensions > Claude Bridge.
+
+### Windows troubleshooting
+
+**`node` or `npm` "is not recognized":**
+- Open a new PowerShell window: one that was open before Node.js was installed does not know it.
+
+**"running scripts is disabled on this system" after `npm` or `claude`:**
+- PowerShell found the `.ps1` version. Write `npm.cmd` (or `claude.cmd`) instead.
+
+**`New-Item` says the panel already exists:**
+- `(Get-Item "$env:APPDATA\Adobe\CEP\extensions\com.koptsev.claude-bridge").Target` shows where the link goes. To remove only the link: `cmd /c rmdir "$env:APPDATA\Adobe\CEP\extensions\com.koptsev.claude-bridge"`.
+
+---
+
+## Optional: the analysis tools
+
+Logging footage, transcription, horizon check. The bridge works without them. They need Python 3.11+, ffmpeg and yt-dlp.
+
+macOS, with [Homebrew](https://brew.sh):
+```bash
+brew install ffmpeg yt-dlp python@3.12
+cd skills/film-editing/tools
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cd ../../..
+# For the dailies-prep / nle-handoff add-ons (0.8.4):
+# skills/film-editing/tools/.venv/bin/pip install numpy av Pillow pyaaf2 pyavb
+```
+
+Windows (then open a new window, so that the programs are found):
+```powershell
+winget install --id Gyan.FFmpeg
+winget install --id yt-dlp.yt-dlp
+winget install --id Python.Python.3.12
 cd skills\film-editing\tools
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 cd ..\..\..
-
-# 5. Register with Claude Code - edit %USERPROFILE%\.claude.json
-
-# 6. CEP debug + symlink (admin shell required)
-New-ItemProperty -Path "HKCU:\Software\Adobe\CSXS.11" -Name PlayerDebugMode -Value 1 -PropertyType String -Force
-New-ItemProperty -Path "HKCU:\Software\Adobe\CSXS.12" -Name PlayerDebugMode -Value 1 -PropertyType String -Force
-mklink /D "$env:APPDATA\Adobe\CEP\extensions\com.koptsev.claude-bridge" "$(Get-Location)\cep-extension"
-
-# 7. Restart Premiere
 ```
-
-### Windows troubleshooting
-
-**`mklink` fails with "You do not have sufficient privilege":**
-- PowerShell must be run as Administrator. Right-click → Run as Administrator.
-- Or use `cmd /c mklink ...` instead of `mklink` directly in PowerShell.
-
-**Python venv can't find ffmpeg/yt-dlp:**
-- After `winget install`, you may need to restart your terminal (or reboot) for PATH to update.
-- Verify: `where ffmpeg` and `where yt-dlp` should both return something.
 
 ---
 
 ## Install as a Claude Desktop extension (.mcpb)
 
-If you use Claude Desktop, you can install the MCP server without cloning the repo or running `npm install`.
+If you use Claude Desktop, you need neither the project folder nor a terminal.
 
 1. Download `premiere-claude-bridge-<version>.mcpb` from the [releases page](https://github.com/koptsev63/premiere-claude-bridge/releases).
-2. Open the file with Claude Desktop (double-click it, or use Settings > Extensions > Install extension) and confirm.
-3. Leave the port at 9876 unless you also changed it in the panel (`cep-extension/js/main.js`).
+2. Open the file with Claude Desktop (double-click it, or use Settings > Extensions > Install extension) and confirm. Leave the port at 9876 unless you also changed it in the panel (`js/main.js`).
+3. In a new chat ask: "Install the Premiere panel." Claude first says what will change (the panel folder and the setting that lets Premiere load unsigned panels) and does it after your yes (`pr_install_panel`).
+4. Quit Premiere and open it again: Window > Extensions > Claude Bridge.
+
+The panel is in the bundle in releases after 1.0.0. With an older file, install the panel with step 5 of "by hand" above.
+
+The panel is copied, not linked: Claude Desktop replaces its own folder on every update. When a new bundle brings a new panel, Claude offers to update it. The old one is kept in `~/.premiere-bridge/panel-backups/`.
 
 The headless recorder (below) needs a real `node` on the machine; it does not use Claude Desktop's built-in runtime. With only the bundle and no node installed, the panel works with Claude and the Journal light stays grey.
 
-The bundle covers only the MCP server. The Premiere panel still has to be installed: follow step 6 (allow unsigned CEP extensions and link `cep-extension/`) and step 7 of the macOS or Windows setup above, then open Window > Extensions > Claude Bridge in Premiere. The Python analysis tools and the skills are not in the bundle either. Clone the repo if you need them.
+The Python analysis tools and the skills are not in the bundle. Download the project if you need them.
 
 To build the bundle yourself, run `bash mcpb/build.sh`. The file is written to `mcpb/dist/`.
 
@@ -143,13 +210,11 @@ To build the bundle yourself, run `bash mcpb/build.sh`. The file is written to `
 
 ## Verifying the install
 
-After all 6 steps:
-
 ```bash
-# 1. MCP server preflight
-node mcp-server/server.js --check    # should exit 0
+# 1. What is ready and what is missing: Node.js, the panel, the port, sharing
+node mcp-server/server.js --check    # exit code 0 = ready, 1 = something to fix (it says what)
 
-# 2. Analysis tools preflight
+# 2. Analysis tools preflight (optional)
 PATH="$(pwd)/skills/film-editing/tools/.venv/bin:$PATH" \
   python3 skills/watch/scripts/setup.py --check
 # → exit 0 if local whisper installed (no API key needed)
@@ -198,7 +263,7 @@ while the editor works. It needs **no Claude session** and nothing to click.
 - A **look** is checking the files: every 60 s the recorder marks coverage
   (`recorder_start` once per session with `mode: "file"`, `coverage_gap`
   after more than 2 min without a look) and lists running bridge processes
-  (`ps`, for origin, below). Granularity: everything done between two
+  (`ps`, on Windows PowerShell; for origin, below). Granularity: everything done between two
   saves shows up as one change at the later save; the cue sheet header says
   "recorded at each project save / Premiere auto-save".
 - Origin: the recorder keeps `journal/.bridge-presence.json`, the times it
@@ -220,7 +285,8 @@ so the recorder runs them with a real node. It reads
 server on every start (the mode is kept) and by `node mcp-server/recorder.js config`. Without
 that file it uses the `mcp-server/` next to the symlinked `cep-extension/`
 and node from `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`,
-`~/.volta/bin`. If neither is found it writes one line to `recorder.log` and
+`~/.volta/bin` (Windows: Program Files, `%LOCALAPPDATA%\Programs`, nvm, Volta,
+Scoop, then PATH). If neither is found it writes one line to `recorder.log` and
 tries again later (5 s, 30 s, 2 min, then every 10 min).
 
 **What it costs**
@@ -300,7 +366,8 @@ reaches the page, and the real auto-save timing.
 
 ## Packaging: what a one-click installer would need
 
-Not built. Facts for whoever builds one:
+`install.mjs` and the `.mcpb` bundle do the job without a signed package. A
+signed one is not built. Facts for whoever builds it:
 
 - **Loading the extensions.** Unsigned CEP extensions load only with
   `PlayerDebugMode` set to 1 for the CSXS version in use (`com.adobe.CSXS.12`
@@ -322,7 +389,7 @@ Not built. Facts for whoever builds one:
   stapled ticket (`xcrun stapler staple`). Any binary shipped inside (for
   example node) must be signed with "Developer ID Application" and the
   hardened runtime to pass notarisation.
-- **node.** The recorder and the MCP server need node 18+. An installer
+- **node.** The recorder and the MCP server need node 20+. An installer
   either requires it (Homebrew, nodejs.org) or ships one, and writes
   `~/.premiere-bridge/config.json` with its path.
 - **Windows.** The extension folder is
@@ -366,21 +433,31 @@ echo "OPENAI_API_KEY=sk-..." >> ~/.config/watch/.env
 
 ## Uninstall
 
+In the project folder:
+
 ```bash
-# Remove CEP panel symlink
-rm ~/Library/Application\ Support/Adobe/CEP/extensions/com.koptsev.claude-bridge   # macOS
-# or rmdir on Windows
-
-# Disable CEP debug mode
-defaults delete com.adobe.CSXS.11 PlayerDebugMode    # macOS
-defaults delete com.adobe.CSXS.12 PlayerDebugMode
-
-# Remove MCP server entry from ~/.claude.json
-# (delete the "premiere" key from "mcpServers")
-
-# Delete the cloned repo
-rm -rf ~/Dev/premiere-claude-bridge
+node install.mjs --uninstall
 ```
+
+It removes the panel (a link is removed, a copied folder goes to the backup) and the Claude Code entry, and leaves your journal in `~/.premiere-bridge`. Then delete the project folder.
+
+By hand, macOS:
+
+```bash
+rm ~/Library/Application\ Support/Adobe/CEP/extensions/com.koptsev.claude-bridge    # a link; for a copied folder: rm -r
+claude mcp remove --scope user premiere
+defaults delete com.adobe.CSXS.12 PlayerDebugMode    # only if no other panel needs it
+```
+
+By hand, Windows (PowerShell):
+
+```powershell
+cmd /c rmdir "$env:APPDATA\Adobe\CEP\extensions\com.koptsev.claude-bridge"    # removes the link, not the files
+claude mcp remove --scope user premiere
+reg delete HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /f    # only if no other panel needs it
+```
+
+Installed from the `.mcpb` file: remove the extension in Claude Desktop (Settings > Extensions) and delete the panel folder as above (on Windows a copied folder needs `rmdir /s`).
 
 ---
 
@@ -388,7 +465,7 @@ rm -rf ~/Dev/premiere-claude-bridge
 
 Open an issue with:
 - Your OS + Premiere version
-- The output of `node mcp-server/server.js --check` (or whatever errored)
+- The output of `node mcp-server/server.js --check` (or of `node install.mjs`)
 - Whether the panel shows green or red
 
 I read every issue. - Vladimir

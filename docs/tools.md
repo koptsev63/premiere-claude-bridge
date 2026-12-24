@@ -160,18 +160,32 @@ no panel reinstall. Field facts behind them (Premiere 26.0.2, Russian UI,
   `markers.deleteMarker(m)`, `seq.setInPoint(sec)` all work; the work-area
   setters do not take effect while the work area is disabled.
 
+### `pr_install_panel`
+`{confirm?, replace?}`. Without `confirm` nothing changes: `willChange` lists the
+panel folder and the `PlayerDebugMode` setting. With `confirm: true` (after the
+editor's yes) the panel is copied (Claude Desktop bundle) or linked (clone or
+ZIP) into `CEP/extensions/com.koptsev.claude-bridge`. A folder already there goes
+to `~/.premiere-bridge/panel-backups/`; a link to another copy, or a newer
+panel, stays unless `replace: true`; a copy in another place is only reported.
+`next` has the steps for the editor.
+
 ### `pr_ping`
 Version, project name and path, number of sequences, the active sequence's settings. No side effects.
 
 ### `pr_dialog_check`
-Three signals: the process is running (`pgrep`), the panel's Chromium debug
+Three signals: the process is running (`pgrep`, on Windows `tasklist`; `null` =
+could not find out), the panel's Chromium debug
 port (8088) answers, a trivial script answers within 3 s. Port alive and
 script silent = `blocked: true` (a modal window or a long operation). The
 window list comes from Quartz (`CGWindowListCopyWindowInfo`), because
 Premiere's windows are not visible to Accessibility; a dialog is a new titled
 window compared with the baseline remembered on the last healthy check
-(`~/.claude/state/premiere-windows-baseline.json`). `message` is Russian and
-names the button for known dialogs ("Create Sequence" → "Cancel", "Media
+(`~/.premiere-bridge/premiere-windows-baseline.json`; until 1.0 it was in
+`~/.claude/state/`, still read there). The window list exists only on macOS: on
+Windows a blocked Premiere is noticed, the window is not named.
+`panelInstalled: false` = the panel is not in Premiere's extensions folder.
+`message` is English about the setup (not running, panel missing or closed) and
+Russian about a dialog; it names the button for known dialogs ("Create Sequence" → "Cancel", "Media
 Mismatch" → "Cancel"). Looks, never clicks. Every 0.6 tool runs it on a
 timeout and adds `hint`.
 

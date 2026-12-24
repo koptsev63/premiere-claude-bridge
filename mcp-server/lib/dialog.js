@@ -7,15 +7,27 @@
 // windows for the process, only AXLayoutArea elements), so the window title
 // comes from the Quartz window list (CGWindowListCopyWindowInfo via python3):
 // a modal dialog is an extra on-screen window with a title, next to the
-// project window. The user-facing text is Russian: the UI is Russian.
+// project window. Texts about a dialog are Russian (they name the buttons of
+// the Russian UI); texts about the setup (Premiere not running, panel missing)
+// are English: anybody installing the bridge gets them.
+//
+// The window list exists only on macOS. On Windows the check still says
+// whether Premiere runs and whether scripts answer, but not which window waits.
 
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { homedir } from "node:os";
+import { inspectPanel, panelPaths } from "./panel-install.js";
 
 export const PROCESS_NAMES = ["Adobe Premiere Pro 2026", "Adobe Premiere Pro 2025", "Adobe Premiere Pro"];
-const BASELINE_FILE = join(homedir(), ".claude", "state", "premiere-windows-baseline.json");
+const BASELINE_NAME = "premiere-windows-baseline.json";
+// Until 1.0 the file was in ~/.claude/state. It is still read there, unless
+// PREMIERE_BRIDGE_HOME points somewhere else; it is written only to the bridge's own folder.
+export function baselineFiles(env = process.env, home = homedir()) {
+  const own = join(env.PREMIERE_BRIDGE_HOME || join(home, ".premiere-bridge"), BASELINE_NAME);
+  return env.PREMIERE_BRIDGE_HOME ? [own] : [own, join(home, ".claude", "state", BASELINE_NAME)];
+}
 
 // What each known dialog wants. Button names are those of the Russian UI.
 export const KNOWN_DIALOGS = [
@@ -39,7 +51,8 @@ for w in wl:
 print(json.dumps(out, ensure_ascii=False))
 `;
 
-export function listPremiereWindows() {
+export function listPremiereWindows({ platform = process.platform } = {}) {
+  if (platform !== "darwin") return Promise.resolve({ error: "the window list is available only on macOS", windows: [] });
   return new Promise((resolve) => {
     execFile("python3", ["-c", PY_WINDOWS], { timeout: 8000, encoding: "utf8" }, (e, stdout) => {
       if (e) return resolve({ error: e.message, windows: [] });
@@ -48,23 +61,37 @@ export function listPremiereWindows() {
   });
 }
 
-export function premiereRunning() {
+// true | false | null (could not find out: that is not "not running").
+export function premiereRunning({ platform = process.platform, exec = execFile } = {}) {
   return new Promise((resolve) => {
-    execFile("pgrep", ["-f", "Adobe Premiere Pro"], { encoding: "utf8" }, (e, stdout) => resolve(!e && stdout.trim().length > 0));
+    if (platform === "win32") {
+      exec("tasklist", ["/FO", "CSV", "/NH"], { encoding: "utf8", timeout: 8000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+        (e, stdout) => resolve(e ? null : /^"Adobe Premiere Pro[^"]*\.exe"/im.test(stdout)));
+    } else {
+      // pgrep exits with 1 when it finds nothing; anything else is a failure of pgrep itself
+      exec("pgrep", ["-f", "Adobe Premiere Pro"], { encoding: "utf8", timeout: 8000 }, (e, stdout) => resolve(e ? (e.code === 1 ? false : null) : stdout.trim().length > 0));
+    }
   });
 }
 
-function readBaseline() {
-  try { return JSON.parse(readFileSync(BASELINE_FILE, "utf8")); } catch { return null; }
+export function readBaseline(files = baselineFiles()) {
+  const found = files.flatMap((f) => { try { return [JSON.parse(readFileSync(f, "utf8"))]; } catch { return []; } });
+  return found.sort((a, b) => (b.t || 0) - (a.t || 0))[0] || null;
+}
+
+// Is the panel in the extensions folder at all? null: could not look.
+function panelInstalled() {
+  try { return inspectPanel(panelPaths()).installed; } catch { return null; }
 }
 
 // Remember the windows of a responsive Premiere, so a later check can tell
 // which window is new. Cheap: called after a successful command.
 export async function rememberBaseline(windows) {
   const list = windows || (await listPremiereWindows()).windows;
+  const file = baselineFiles()[0];
   try {
-    mkdirSync(dirname(BASELINE_FILE), { recursive: true });
-    writeFileSync(BASELINE_FILE, JSON.stringify({ t: Date.now(), windows: list }));
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, JSON.stringify({ t: Date.now(), windows: list }));
   } catch {}
   return list;
 }
@@ -89,10 +116,16 @@ export function describeDialog(title) {
   return null;
 }
 
-// The human message (Russian) for a blocked Premiere.
+// The human message: setup problems first, in English, then the dialog, in Russian.
 export function blockedMessage(diag) {
-  if (!diag.running) return "Premiere не запущен.";
-  if (!diag.portAlive) return "Premiere запущен, но панель Claude Bridge не отвечает на порту 8088: откройте её (Окно > Расширения > Claude Bridge).";
+  if (diag.panelInstalled === false && !diag.portAlive) {
+    return "The Claude Bridge panel is not installed in Premiere. Offer the editor to install it with pr_install_panel." + (diag.running === false ? " Premiere is not running either." : "");
+  }
+  if (diag.running === false) return "Premiere is not running. Open it, then Window > Extensions > Claude Bridge.";
+  if (!diag.portAlive) {
+    return (diag.running ? "Premiere is running, but the Claude Bridge panel does not answer on port 8088." : "The Claude Bridge panel does not answer on port 8088, and this computer did not say whether Premiere is running.") +
+      " Open the panel in Premiere: Window > Extensions > Claude Bridge.";
+  }
   if (!diag.blocked) return "Premiere отвечает.";
   const d = diag.dialogs || [];
   if (!d.length) {
@@ -108,9 +141,9 @@ export function blockedMessage(diag) {
 
 // Full check. `pingScript` runs a trivial ExtendScript with a short timeout
 // and resolves true on answer; `pingPort` resolves true if the CEF page answers.
-export async function diagnose({ pingPort, pingScript, timeoutMs = 4000 } = {}) {
-  const diag = { running: await premiereRunning(), portAlive: false, scriptAnswers: false, blocked: false, dialogs: [], windows: [] };
-  if (!diag.running) return { ...diag, message: blockedMessage(diag) };
+export async function diagnose({ pingPort, pingScript, timeoutMs = 4000, running = premiereRunning, installed = panelInstalled } = {}) {
+  const diag = { running: await running(), panelInstalled: installed(), portAlive: false, scriptAnswers: false, blocked: false, dialogs: [], windows: [] };
+  if (diag.running === false) return { ...diag, message: blockedMessage(diag) };
   diag.portAlive = pingPort ? await pingPort().catch(() => false) : false;
   if (diag.portAlive && pingScript) {
     diag.scriptAnswers = await Promise.race([

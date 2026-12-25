@@ -67,7 +67,7 @@ test("importMedia: VP9 is refused before Premiere, with the ffmpeg command; conv
     assert.match(r.results[0].item.path, /web-h264\.mp4$/);
     assert.equal(calls.length, 1);
     await assert.rejects(ops.importMedia(run, { paths: ["relative.mp4"] }), /absolute/);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("build: stops at the first failed sequence, reports the steps done, opens the good ones", async () => {

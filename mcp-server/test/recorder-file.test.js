@@ -43,7 +43,7 @@ function setup(over = {}, answer = null) {
     return answer ?? project;
   };
   const rec = R.createRecorder({ mode: "file", evalJsx, home, journalRoot: root, timers: noTimers, bases: [join(home, "prefs")], settleMs: 0, listProcesses: async () => [], ...over });
-  return { home, root, projDir, project, calls, rec, dir: JR.journalDir("Reel.prproj", root), done: () => { rec.stop("test"); rmSync(home, { recursive: true, force: true }); } };
+  return { home, root, projDir, project, calls, rec, dir: JR.journalDir("Reel.prproj", root), done: () => { rec.stop("test"); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } };
 }
 
 test("file mode is the default; live is an opt-in in config.json that survives the server rewriting it", () => {
@@ -56,7 +56,7 @@ test("file mode is the default; live is an opt-in in config.json that survives t
     assert.equal(R.readMode(home), "live", "server.js rewriting config.json keeps the mode");
     assert.equal(R.setMode("file", home).mode, "file");
     assert.throws(() => R.setMode("fast", home), /file \| live/);
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a save becomes a snapshot and decisions; Premiere is asked only for the project path", async () => {
@@ -215,7 +215,7 @@ test("serveStdio in file mode: the only eval request is the path question", asyn
     input.end();
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(R.readStatus(home).mode, "file");
-  } finally { rec.stop(); rmSync(home, { recursive: true, force: true }); }
+  } finally { rec.stop(); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("benchmark: a 2,000-clip project parses in node; the recorder reports it as lastParseMs", async (t) => {
@@ -279,7 +279,7 @@ test("presence: watched stretches, processes seen and gone, quiet windows", () =
     P.notePresence(root, [], { now: at(960), everyMs: 60_000 });
     assert.ok(P.readPresence(root).seen.some((x) => x.pid === 99 && x.gone_by == null));
     assert.equal(P.bridgeQuiet(null, 0, 1), false);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("origin: no bridge process in a watched window -> not_via_bridge / bridge_server_not_running, even before tracking", () => {
@@ -336,7 +336,7 @@ test("journalSummary works out the origin of rows an older bridge wrote without 
     const sm2 = R.journalSummary(dir, new Date(T));
     assert.equal(sm2.byOrigin.unresolved, 1);
     assert.equal(sm2.unresolvedReasons.before_tracking, 1, "the reason is kept");
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("cue sheet header: the granularity statement follows the recorder's mode", () => {
@@ -349,5 +349,5 @@ test("cue sheet header: the granularity statement follows the recorder's mode", 
     assert.equal(JR.recorderMode({ recorder: "server" }), "file");
     assert.equal(JR.recorderMode({ recorder: "cep-recorder" }), "live", "a 0.9 preview row without mode was a live recorder");
     assert.match(JR.coverageMarkdown(JR.coverage(dir)), /Granularity: recorded at each project save/);
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });

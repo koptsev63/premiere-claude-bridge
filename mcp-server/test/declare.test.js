@@ -100,7 +100,7 @@ test("declare: two auto-saves give one head trim, a sheet with the Goya and ICAA
 
     // The editor's own journal root is not touched.
     assert.equal(existsSync(s.root), false);
-  } finally { rmSync(s.base, { recursive: true, force: true }); }
+  } finally { rmSync(s.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("declare --check: holds, then shows a changed sheet, csv, journal line; a changed source is reported, not a fault; a copied record is checked against itself", async () => {
@@ -147,7 +147,7 @@ test("declare --check: holds, then shows a changed sheet, csv, journal line; a c
     writeFileSync(p.json, JSON.stringify(j));
     c = await D.checkDeclaration(p.json);
     assert.equal(c.digest.ok, false);
-  } finally { rmSync(s.base, { recursive: true, force: true }); }
+  } finally { rmSync(s.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("declare --agent-logs: an editing call in the window is a time match; read-only calls and other editors are not", async () => {
@@ -180,7 +180,7 @@ test("declare --agent-logs: an editing call in the window is a time match; read-
     assert.match(md, /Claude Code \(session logs on this computer\)/);
     assert.match(md, /1 strong \(window between two saves of an hour or less/);
     assert.match(md, /Time match, not an attributed edit/);
-  } finally { rmSync(s.base, { recursive: true, force: true }); }
+  } finally { rmSync(s.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("declare on an existing bridge journal keeps the recorded origin: a logged AI trim with its client and model, kept", async () => {
@@ -205,7 +205,7 @@ test("declare on an existing bridge journal keeps the recorded origin: a logged 
     assert.equal(JR.verify(dir).ok, true);
     JR.appendEvents(dir, [{ type: "recorder_start", kind: "coverage", t: "2026-11-22T11:00:00.000Z", recorder: "watch", session: "rec-2" }]);
     assert.equal((await D.checkDeclaration(p.json)).ok, true);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("declare: clear errors for a wrong input", async () => {
@@ -215,7 +215,7 @@ test("declare: clear errors for a wrong input", async () => {
     writeFileSync(join(base, "x.txt"), "");
     await assert.rejects(() => D.declare([join(base, "x.txt")], { out: join(base, "o") }), /not a Premiere project/);
     await assert.rejects(() => D.declare([base], { out: join(base, "o") }), /no Premiere projects/);
-  } finally { rmSync(base, { recursive: true, force: true }); }
+  } finally { rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("savesCoverage: saves, median interval, long stretches, what was already in the first state", () => {
@@ -243,7 +243,7 @@ test("declare --agent-logs: a bridge call already judged by the bridge's own log
     appendFileSync(join(s.claude, "-p", "a.jsonl"), JSON.stringify({ type: "assistant", timestamp: t, sessionId: "s", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "node pk.js eval 'x'" } }] } }) + "\n");
     p = (await D.declare([s.auto], { out: join(s.out, "b"), root: s.root, agentLogs: true, agentDirs: { claudeDir: s.claude, codexDir: s.codex } })).projects[0];
     assert.equal(p.byOrigin.other_agent_window, 1);
-  } finally { rmSync(s.base, { recursive: true, force: true }); }
+  } finally { rmSync(s.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("declare without --agent-logs reads no agent logs, even with a matching call on disk", async () => {
@@ -260,7 +260,7 @@ test("declare without --agent-logs reads no agent logs, even with a matching cal
     assert.match(md, /Origin cannot be determined for 1 of 1 decisions/);
     assert.match(md, /agent session logs were not read/);
     assert.doesNotMatch(md, /No AI edit was recorded/);
-  } finally { rmSync(s.base, { recursive: true, force: true }); }
+  } finally { rmSync(s.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("declare --check: a deleted sheet, csv or OTIO file is a failure", async () => {
@@ -277,7 +277,7 @@ test("declare --check: a deleted sheet, csv or OTIO file is a failure", async ()
       writeFileSync(f, keep);
       assert.equal((await D.checkDeclaration(p.json)).ok, true);
     }
-  } finally { rmSync(s.base, { recursive: true, force: true }); }
+  } finally { rmSync(s.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("declare --agent-logs: a match in a window over an hour is weak and stays out of the Goya table", async () => {
@@ -301,7 +301,7 @@ test("declare --agent-logs: a match in a window over an hour is weak and stays o
     assert.match(goya, /1 weak time matches \(windows over an hour\) are in section 4/);
     assert.match(md, /0 strong .* and 1 weak/);
     assert.match(md, /\| weak \(2\.2 h\)/);
-  } finally { rmSync(s.base, { recursive: true, force: true }); }
+  } finally { rmSync(s.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("declare.json carries no home folder paths: stripHome maps them to ~", () => {
@@ -333,7 +333,7 @@ test("declare on Resolve .drp exports: two saved states give one head trim, Reso
     assert.match(md, /Resolve keeps earlier states only as project backups/);
     assert.ok(readdirSync(join(p.folder, "otio")).length >= 1);
     assert.equal((await D.checkDeclaration(p.json)).ok, true);
-  } finally { rmSync(base, { recursive: true, force: true }); }
+  } finally { rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("declare on a Resolve Project.db and its backup: one project, one head trim", { skip: !SQL && "this Node has no node:sqlite" }, async () => {
@@ -354,5 +354,5 @@ test("declare on a Resolve Project.db and its backup: one project, one head trim
     assert.equal(json.decisions.length, 1, JSON.stringify(json.decisions));
     assert.equal(json.decisions[0].type, "trim_head");
     assert.equal((await D.checkDeclaration(p.json)).ok, true);
-  } finally { rmSync(base, { recursive: true, force: true }); }
+  } finally { rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });

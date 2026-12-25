@@ -192,6 +192,23 @@ test("3: bridges changing the state at once lose nothing", async () => {
   assert.equal(S.loadState(home).n, 120);
 });
 
+test("3: a no and an exclusion made while another bridge is writing without the lock are kept", async () => {
+  const { home } = box([]);
+  await yes(home);
+  writeFileSync(join(home, S.STATE_LOCK), process.pid + ":held"); // nobody gets the lock in time: a busy machine
+  let left = 1, no;
+  S.updateState((s) => { s.lastTick = "x"; if (left-- > 0) S.setExcluded("NDA film", true, home); }, home);
+  assert.ok(S.loadState(home).excluded?.length === 1, "the exclusion is kept");
+  assert.equal(S.loadState(home).lastTick, "x", "and so is the other write");
+  left = 1;
+  S.updateState((s) => { s.lastTick = "y"; if (left-- > 0) no = S.setConsent(false, { home, fetchImpl: async () => { throw new Error("offline"); } }); }, home);
+  await no;
+  assert.equal(S.loadState(home).consent, false);
+  assert.equal(S.isOn(S.loadState(home)), false);
+  assert.equal(S.loadState(home).pendingDelete?.length, 1, "the deletion still waits for the receiver");
+  assert.equal(S.loadState(home).lastTick, "y");
+});
+
 test("3: a held state lock delays a write only briefly; a lock of a dead bridge is taken over", () => {
   const { home } = box([]);
   S.saveState({ consent: null }, home);

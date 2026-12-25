@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.1] - 2026-12-25
+
+A no that holds on a busy machine too, and a stricter panel port.
 
 ### Security
 - The panel port 9876 now accepts only the panel (Origin `file://`). Before,
@@ -9,6 +11,9 @@
   the same computer can still write that Origin itself.
 
 ### Fixed
+- A no, or an excluded project, is no longer lost when several bridges write their
+  settings at once on a busy machine. Before, a bridge that could not get the
+  lock in half a second could put its older copy, with the yes, over a fresh no.
 - OTIO export: a clip whose source starts before the media's first frame gets
   a start of zero; the frame as read is kept in the clip's metadata
   (`source_start_frame`).

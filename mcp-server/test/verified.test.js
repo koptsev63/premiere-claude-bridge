@@ -37,7 +37,7 @@ test("markVerified keeps the latest moment per snapshot", () => {
     O.markVerified(dir, T(0), T(20)); O.markVerified(dir, T(0), T(10)); O.markVerified(dir, T(40), T(45)); O.markVerified(dir, "", T(50));
     assert.deepEqual(O.readVerified(dir), { [T(0)]: T(20), [T(40)]: T(45) });
     assert.equal(O.originContext(dir).verified[T(0)], T(20));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a live snapshot that finds nothing changed leaves the mark; a changed one does not", async () => {
@@ -57,7 +57,7 @@ test("a live snapshot that finds nothing changed leaves the mark; a changed one 
     const changed = await ops.journalSnapshot(run, { dir });
     assert.equal(changed.saved, true);
     assert.equal(Object.keys(O.readVerified(dir)).length, 1, "a saved snapshot adds no mark");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("snapshots taken within one second are still compared in the order they were taken", () => {
@@ -75,7 +75,7 @@ test("snapshots taken within one second are still compared in the order they wer
     assert.equal(same.saved, false);
     const c = JR.record(dir, snap(3, new Date(Date.UTC(2026, 10, 23, 13, 16, 50)).toISOString()));
     assert.equal(c.diff.from, at(300), "the next second diffs against the last one of the second before");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("the unchanged mark is written only when the timeline equals the latest snapshot", async () => {
@@ -93,5 +93,5 @@ test("the unchanged mark is written only when the timeline equals the latest sna
     const again = await ops.journalSnapshot(run, { dir });
     assert.equal(again.saved, false);
     assert.deepEqual(Object.keys(O.readVerified(dir)), [JR.latestSnapshot(dir).t]);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });

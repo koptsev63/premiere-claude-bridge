@@ -11,7 +11,7 @@ import { buildFixture, T } from "./fixtures/cuesheet-journal.js";
 const tmp = () => mkdtempSync(join(tmpdir(), "cuesheet-"));
 function withFixture(fn) {
   const root = tmp();
-  try { return fn(buildFixture(root), root); } finally { rmSync(root, { recursive: true, force: true }); }
+  try { return fn(buildFixture(root), root); } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 }
 
 test("timecode: 25, 24 and 29.97 non-drop", () => {
@@ -140,7 +140,7 @@ test("a broken chain and pre-chain lines show in the header", () => {
     const html = CS.toHtml(s);
     assert.ok(html.includes("1 pre-chain line"));
     assert.ok(html.includes("No recorder wrote coverage"));
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("journalCueSheet writes cuesheet-<project>-<date>.csv and .html", () => {

@@ -114,7 +114,7 @@ test("old journal: reads without errors, and nothing is called not_via_bridge", 
     // an edit from before the start stays unresolved even once tracking is on
     O.markTrackingStarted(root, new Date("2026-11-22T10:00:00Z"));
     assert.equal(JR.report(dir).origin.counts.not_via_bridge, 0);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a window that starts before tracking stays unresolved; a Resolve journal is never not_via_bridge", () => {
@@ -164,7 +164,7 @@ test("report: shares and fate; a broken log line does not break it", () => {
     assert.match(md, /does not prove a person/);
     const d = journalDiff({ dir });
     assert.deepEqual(d.sequences[0].events.map((e) => e.origin).sort(), ["unresolved", "via_bridge_ai"]);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("privacy: the journal file and the outgoing payload are the same with and without the action log", () => {
@@ -186,7 +186,7 @@ test("privacy: the journal file and the outgoing payload are the same with and w
     const wire = JSON.stringify(withLog);
     for (const k of O.LOCAL_ONLY_KEYS) assert.ok(!wire.includes(`"${k}"`), `${k} must not leave`);
     assert.ok(!wire.includes("secret-client") && !wire.includes("secret-model") && !wire.includes("via_bridge"));
-  } finally { rmSync(root, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("privacy: even a row that carries origin fields loses them before sending", () => {
@@ -216,7 +216,7 @@ test("a tool call logs time, tool, client, unknown model and the exact clips it 
     assert.equal(a.tool, "pr_make_sequence"); assert.equal(a.client, "claude-code"); assert.equal(a.model, "unknown");
     assert.deepEqual(a.clips, ["b.mp4"]); assert.deepEqual(a.sequences, ["S"]);
     assert.equal(a.effects[0].type, "trim_head");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a call that changed nothing logs no effects; a marker tool logs its count change; motion is logged as not visible", async () => {
@@ -231,7 +231,7 @@ test("a call that changed nothing logs no effects; a marker tool logs its count 
     assert.deepEqual(ro.effects, []); assert.equal(ro.client, "unknown");
     assert.deepEqual([mk.effects[0].from, mk.effects[0].to], [2, 5]);
     assert.deepEqual(mo.effects, []); assert.equal(mo.scope, "appearance"); assert.deepEqual(mo.target, { track: 0, clip: 1 });
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a tool that is not an edit is not logged and costs Premiere nothing", async () => {
@@ -241,7 +241,7 @@ test("a tool that is not an edit is not logged and costs Premiere nothing", asyn
     await AI.trackTool("pr_list_timeline", {}, { run: async () => { reads++; return {}; }, root }, async () => ({ content: [] }));
     assert.equal(reads, 0);
     assert.ok(!existsSync(join(root, "x")));
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a call that timed out may still land: effect unknown, for a while after it", async () => {
@@ -252,7 +252,7 @@ test("a call that timed out may still land: effect unknown, for a while after it
     assert.equal(await AI.trackTool("pr_make_sequence", {}, { run: fakeRun(state), root }, async () => res), res);
     const [a] = logged(root);
     assert.equal(a.effects, null); assert.equal(a.ok, false); assert.equal(a.hung, true);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a call that failed halfway logs the part it did", async () => {
@@ -262,7 +262,7 @@ test("a call that failed halfway logs the part it did", async () => {
     await AI.trackTool("pr_build_sequences", {}, { run: fakeRun(state), root }, async () => { state.clips = [A, B]; return { isError: true, content: [{ type: "text", text: "build finished with errors" }] }; });
     const [a] = logged(root);
     assert.equal(a.ok, false); assert.equal(a.effects[0].type, "removed"); assert.equal(a.hung, undefined);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("if the log cannot read the timeline the tool still runs, and a thrown error still reaches the caller", async () => {
@@ -274,7 +274,7 @@ test("if the log cannot read the timeline the tool still runs, and a thrown erro
     const line = JSON.parse(readFileSync(join(root, O.UNROUTED_FILE), "utf8").trim());
     assert.equal(line.effects, null);
     await assert.rejects(AI.trackTool("pr_make_sequence", {}, opts, async () => { throw new Error("boom"); }), /boom/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("no panel at all: nothing reached Premiere, nothing is logged", async () => {
@@ -283,7 +283,7 @@ test("no panel at all: nothing reached Premiere, nothing is logged", async () =>
     const run = async () => { throw new Error("Premiere panel not connected: no"); };
     await assert.rejects(AI.trackTool("pr_make_sequence", {}, { run, root }, async () => { throw new Error("Premiere panel not connected: no"); }));
     assert.ok(!existsSync(join(root, O.UNROUTED_FILE)));
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("pk.js: an edit is logged with an unknown caller, its answer untouched", async () => {
@@ -294,7 +294,7 @@ test("pk.js: an edit is logged with an unknown caller, its answer untouched", as
     const [a] = logged(root);
     assert.equal(a.channel, "pk_cli"); assert.equal(a.caller, "unknown"); assert.equal(a.effects, null); assert.equal(a.sequence, null, "a pk.js call may switch or rename sequences");
     assert.ok(!existsSync(join(root, O.TRACKING_FILE)), "only the server starts tracking");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("every MCP tool is classified, so an editing tool cannot go unlogged", () => {
@@ -365,7 +365,7 @@ test("a read-only eval goes to Premiere unchanged and logs nothing", async () =>
     const out = await AI.runEval("app.project.name", "BODY", { call: async (b) => { sent.push(b); return "x.prproj"; }, root });
     assert.equal(out, "x.prproj"); assert.deepEqual(sent, ["BODY"]);
     assert.deepEqual(readdirSync(root), []);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("an editing eval: same answer, exact effect, its code is not stored, the unchanged sequence is not carried", async () => {
@@ -381,7 +381,7 @@ test("an editing eval: same answer, exact effect, its code is not stored, the un
     assert.equal(a.effects.length, 1); assert.equal(a.effects[0].name, "b.mp4"); assert.equal(a.effects[0].end, 9);
     assert.ok(!readFileSync(join(root, "x", O.ACTIONS_FILE), "utf8").includes("setEnd"), "the code of the call is not stored");
     assert.deepEqual(readdirSync(root).filter((f) => f.startsWith(O.OPEN_PREFIX)), [], "the call is closed");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("an eval that throws after a partial edit answers as before and logs the part it did", async () => {
@@ -393,7 +393,7 @@ test("an eval that throws after a partial edit answers as before and logs the pa
     assert.match(out.error, /boom/);
     const [a] = logged(root);
     assert.equal(a.ok, false); assert.equal(a.effects[0].name, "b.mp4");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a sequence too big to read in time: the edit still runs, effect unknown, that sequence is not read for a while", async () => {
@@ -412,7 +412,7 @@ test("a sequence too big to read in time: the edit still runs, effect unknown, t
     assert.equal(logged(root)[0].project, "x.prproj", "the row still lands in the project's log");
     assert.equal(await AI.runEval(EDIT, prepareEvalCode(EDIT).code, { call, root }), "done");
     assert.match(sent[1], /^var __bt = __bstSafe\(\{ limit: \d+, skip: \{"sid": 1\} \}\)/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a call that never reported holds its edits unresolved until a later call is answered", () => {
@@ -426,7 +426,7 @@ test("a call that never reported holds its edits unresolved until a later call i
     O.appendAction(dir, action("later", 10, []));
     assert.equal(read().origin, "not_via_bridge", "the later answer proves the script had finished");
     assert.equal(attr(rowsOf([A, B, C], next, 6, 9), O.readActions(dir).actions)[0].origin_reason, "ai_action_effect_unknown");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a damaged or malformed log line blocks not_via_bridge around it and crashes nothing", () => {
@@ -443,7 +443,7 @@ test("a damaged or malformed log line blocks not_via_bridge around it and crashe
     assert.equal(attr(rowsOf([A, B, C], next, 20, 30), actions)[0].origin, "not_via_bridge");
     writeFileSync(join(dir, "events.jsonl"), JSON.stringify(rowsOf([A, B, C], next, 3, 5)[0]) + "\n");
     assert.doesNotThrow(() => JR.reportMarkdown(JR.report(dir)));
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("two sequences with one name are told apart by id", () => {
@@ -478,7 +478,7 @@ test("a journal kept outside its project folder cannot say not_via_bridge", () =
     const d = JR.attributeDiff(dir, r.diff, "x.prproj");
     assert.equal(d.sequences[0].events[0].origin, "unresolved");
     assert.equal(JR.report(dir).origin.counts.not_via_bridge, 0);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a marker tool during which the active sequence changed claims no sequence", async () => {
@@ -489,7 +489,7 @@ test("a marker tool during which the active sequence changed claims no sequence"
     await AI.trackTool("pr_add_marker", {}, { run, root }, async () => ({ content: [] }));
     const [a] = logged(root);
     assert.equal(a.effects, null); assert.equal(a.sequence, null); assert.equal(a.sequenceID, null);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a tool of several steps does not claim an edit made meanwhile in another sequence", async () => {
@@ -501,7 +501,7 @@ test("a tool of several steps does not claim an edit made meanwhile in another s
     await AI.trackTool("pr_make_sequence", { name: "S" }, { run, root }, async () => { after = true; return { content: [] }; });
     const [a] = logged(root);
     assert.deepEqual(a.sequences, ["S"]);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("fate is one to one and follows what the edit was", () => {
@@ -544,7 +544,7 @@ test("while a bridge session of older code runs, an unlogged edit is unresolved"
     await AI.noteOldSessions(root, { list: async () => [running[1]], now: () => new Date(T(10)), pid: 2 });
     assert.equal(attr(rowsOf([A, B, C], next, 20, 30), [], ctx())[0].origin, "not_via_bridge", "after it closed");
     assert.equal(attr(rowsOf([A, B, C], next, 6, 9), [], ctx())[0].origin_reason, "older_bridge_session", "while it was open");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("service files in the journal root are never folders, so no bridge version takes them for projects", async () => {
@@ -558,7 +558,7 @@ test("service files in the journal root are never folders, so no bridge version 
     assert.ok(readdirSync(root).length >= 4);
     assert.deepEqual(readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()), []);
     assert.deepEqual(S.collect({ salt: "s" }, { root }).marks, {});
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("the test suite's real server processes are kept away from the real journal", () => {

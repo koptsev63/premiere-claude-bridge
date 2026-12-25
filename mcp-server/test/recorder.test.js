@@ -54,7 +54,7 @@ function setup(answers, over = {}) {
     return typeof a === "string" ? a : JSON.stringify(a);
   };
   const rec = R.createRecorder({ mode: "live", evalJsx, home, journalRoot: root, timers, startDelayMs: 0, listProcesses: async () => [], ...over });
-  return { home, root, timers, calls, rec, done: () => { rec.stop("test"); rmSync(home, { recursive: true, force: true }); } };
+  return { home, root, timers, calls, rec, done: () => { rec.stop("test"); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } };
 }
 
 test("readJsx: one wrapped, time-bounded snapshot that returns noProject without a saved project", () => {
@@ -206,7 +206,7 @@ test("serveStdio: eval requests out, results and change events in; stdin end sto
     assert.equal(st.aliveAt, null);
     assert.ok(st.stoppedAt);
     assert.match(readFileSync(join(home, R.LOG_FILE), "utf8"), /recorder stop \(stdin closed\)/);
-  } finally { rec.stop(); rmSync(home, { recursive: true, force: true }); }
+  } finally { rec.stop(); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("writeBridgeConfig keeps only a real node binary", () => {
@@ -217,7 +217,7 @@ test("writeBridgeConfig keeps only a real node binary", () => {
     c = R.writeBridgeConfig({ home, bridgePath: "/b2", node: "/Applications/Claude.app/Contents/MacOS/Claude", version: "0.9.0" });
     assert.equal(c.node, "/opt/homebrew/bin/node", "an Electron binary does not replace a known node");
     assert.equal(JSON.parse(readFileSync(join(home, R.CONFIG_FILE), "utf8")).bridgePath, "/b2");
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("locate.js: light, off switch, bridge from config or the symlinked extension", () => {
@@ -248,7 +248,7 @@ test("locate.js: light, off switch, bridge from config or the symlinked extensio
     assert.equal(L.findBridge("/nowhere", { bridgePath: join(clone, "mcp-server") }), join(clone, "mcp-server"));
     assert.equal(L.findBridge("/nowhere", { bridgePath: "/also/nowhere" }), null);
     assert.equal(L.EVENT_TYPE, R.EVENT_TYPE);
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("manifest: the recorder is a second, invisible extension that starts with Premiere", () => {
@@ -283,5 +283,5 @@ test("journalSummary counts only today's decisions", () => {
     assert.equal(sm.byOrigin.unresolved, 1, "no recorded origin counts as unresolved");
     assert.equal(sm.chain.ok, true);
     assert.equal(R.journalSummary(join(home, "none")).decisionsToday, 0);
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });

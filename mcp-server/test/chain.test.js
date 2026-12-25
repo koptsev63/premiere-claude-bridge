@@ -45,7 +45,7 @@ test("intact chain: every new line has an id, prev_hash and hash; verify says ok
     assert.deepEqual({ lines: v.events.lines, chained: v.events.chained, preChain: v.events.preChain, broken: v.events.firstBroken, head: v.events.head }, { lines: 3, chained: 3, preChain: 0, broken: null, head: "ok" });
     assert.equal(v.origin.ok, true);
     assert.equal(v.origin.chained, 3);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("an edited line is found, at its own line number", () => {
@@ -59,7 +59,7 @@ test("an edited line is found, at its own line number", () => {
     assert.equal(v.ok, false);
     assert.equal(v.events.firstBroken.line, 2);
     assert.match(v.events.firstBroken.reason, /changed/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("an edit with its hash recomputed is found at the next line", () => {
@@ -72,7 +72,7 @@ test("an edit with its hash recomputed is found at the next line", () => {
     ls[0] = JSON.stringify({ ...body, prev_hash, hash: lineHash(prev_hash, body) });
     write(f, ls);
     assert.equal(JR.verify(dir).events.firstBroken.line, 2);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a deleted line is found: in the middle by the next line, at the end by the head", () => {
@@ -89,7 +89,7 @@ test("a deleted line is found: in the middle by the next line, at the end by the
     v = JR.verify(dir);
     assert.equal(v.ok, false);
     assert.equal(v.events.head, "mismatch");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("lines from before 0.9 are a pre-chain segment, and are covered by the first chained line", () => {
@@ -118,7 +118,7 @@ test("lines from before 0.9 are a pre-chain segment, and are covered by the firs
     assert.match(v.events.firstBroken.reason, /before the chain/);
     write(f, [...ls.slice(0, 3), ...ls.slice(4)]);
     assert.equal(JR.verify(dir).events.firstBroken.line, 4);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("journal verify for every journal under the root", () => {
@@ -129,7 +129,7 @@ test("journal verify for every journal under the root", () => {
     assert.equal(r.ok, true);
     assert.equal(r.journals.length, 1);
     assert.equal(journalVerify({ root, project: "Film.prproj" }).events.chained, 3);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("origin is kept at record time in a sidecar, keyed by event id, never in events.jsonl", () => {
@@ -145,7 +145,7 @@ test("origin is kept at record time in a sidecar, keyed by event id, never in ev
     const r = JR.report(dir);
     assert.deepEqual(r.origin.attributed, { atRecordTime: 3, atReportTime: 0 });
     assert.equal(r.origin.counts.not_via_bridge, 3);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("the report uses the origin as recorded, and works out events from before 0.9", () => {
@@ -162,7 +162,7 @@ test("the report uses the origin as recorded, and works out events from before 0
     assert.deepEqual(r.origin.attributed, { atRecordTime: 3, atReportTime: 1 });
     assert.equal(r.origin.counts.via_bridge_ai, 1);
     assert.equal(r.origin.counts.not_via_bridge, 3);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("share: no origin, no event id, no hash chain and no coverage markers leave, even with the sidecar there", () => {
@@ -186,7 +186,7 @@ test("share: no origin, no event id, no hash chain and no coverage markers leave
     for (const k of [...O.LOCAL_ONLY_KEYS, "id", "prev_hash", "hash", "event_id", "session", "recorder_start", "coverage_gap"]) assert.ok(!wire.includes(`"${k}"`), `${k} must not leave`);
     for (const k of ["via_bridge", "not_via_bridge", "unresolved"]) assert.ok(!wire.includes(k), k);
     assert.ok(!wire.includes(all[2].id) && !wire.includes(all[2].hash));
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("coverage: recorder_start once per recorder, a gap after more than twice the interval, windows in the report", () => {
@@ -217,7 +217,7 @@ test("coverage: recorder_start once per recorder, a gap after more than twice th
     assert.equal(r.coverage.decisionsOutsideCoverage, 1, "the trim's window (1..9) crosses the first gap");
     assert.match(JR.reportMarkdown(r), /## Coverage[\s\S]*gap: /);
     assert.equal(JR.verify(dir).ok, true);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("coverage: a journal that no recorder wrote to says so", () => {
@@ -228,5 +228,5 @@ test("coverage: a journal that no recorder wrote to says so", () => {
     assert.equal(r.coverage.since, null);
     assert.deepEqual(r.coverage.windows, []);
     assert.match(JR.reportMarkdown(r), /No recorder has written/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });

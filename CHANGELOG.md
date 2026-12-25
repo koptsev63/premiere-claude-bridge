@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- The panel port 9876 now accepts only the panel (Origin `file://`). Before,
+  a local program that sent no Origin could also connect, take the panel's
+  place and switch journal sharing on. This is not a password: a program on
+  the same computer can still write that Origin itself.
+
+### Fixed
+- OTIO export: a clip whose source starts before the media's first frame gets
+  a start of zero; the frame as read is kept in the clip's metadata
+  (`source_start_frame`).
+
 ## [1.1.0] - 2026-12-24
 
 Easier to install, a journal that names edits correctly, and a no that holds.
@@ -795,7 +808,6 @@ loud hits, not the beat grid.
   Everything in frames at the sequence rate; centred cross dissolves; stills
   on V2; music parts on A1 with their offset; cutlist markers kept.
 - Tests: `core/tests/test_hits.py` (9), `core/tests/test_xmeml.py` (10).
-
 
 ## [0.5.0] - 2026-10-21 - four pitfalls from one evening in a Russian Premiere
 

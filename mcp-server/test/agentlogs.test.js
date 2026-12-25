@@ -121,3 +121,14 @@ test("eachLine streams a file in chunks, line by line, and passes over a line to
     assert.equal(A.eachLine(join(dir, "none.jsonl"), () => {}), null);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("otio: a source start before the media's first frame goes to zero, the frame as read stays in the metadata", () => {
+  const clip = (inPoint, start) => ({ name: "a.mov", path: "/m/a.mov", start, end: start + 2, inPoint, outPoint: inPoint + 2 });
+  const seq = { name: "Main", fps: 25, video: [{ index: 0, clips: [clip(-0.2, 0), clip(1, 2)] }], audio: [] };
+  const [early, normal] = O.timelineFromSequence(seq).tracks.children[0].children;
+  assert.equal(early.source_range.start_time.value, 0);
+  assert.equal(early.source_range.duration.value, 50);
+  assert.equal(early.metadata[O.NAMESPACE].source_start_frame, -5);
+  assert.equal(normal.source_range.start_time.value, 25);
+  assert.equal("source_start_frame" in normal.metadata[O.NAMESPACE], false);
+});

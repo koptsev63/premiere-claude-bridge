@@ -3,14 +3,14 @@
 // An edit can only have come through the bridge while a bridge process was
 // alive: an MCP server (server.js, of any version, also an old clone) or a
 // pk.js command. The headless recorder lists those processes every time it
-// looks (`ps`, nothing in Premiere) and keeps the history here, in the journal
+// looks (`ps`, on Windows PowerShell; nothing in Premiere) and keeps the history here, in the journal
 // root. A window between two snapshots that the recorder watched from start to
 // end, with no bridge process alive in it and no logged call, could not have
 // had a bridge AI call: lib/origin.js labels its edits not_via_bridge with
 // origin_reason "bridge_server_not_running".
 //
 // Honest by construction: only time the recorder actually watched counts. No
-// ps (Windows, a sandbox), the recorder not running, or a process that left
+// process list (a sandbox, PowerShell blocked), the recorder not running, or a process that left
 // before the first look: the window is not "watched" and nothing is claimed.
 // A process gone between two looks counts as alive until the look that missed it.
 //
@@ -36,14 +36,55 @@ const execFileP = promisify(execFile);
 // (a clone's mcp-server/, or the Claude Desktop bundle, which runs server.js
 // from a folder named after the bridge). recorder.js is not a caller.
 export function bridgeKind(command) {
-  const m = /(?:^|[\s/\\])(server|pk)\.js(?:\s|$)/.exec(command || "");
+  const m = /(?:^|[\s/\\"])(server|pk)\.js(?:["\s]|$)/.exec(command || ""); // Windows keeps the quotes around a path
   if (!m) return null;
   return /mcp-server[/\\]|premiere[-_ ]?claude[-_ ]?bridge/i.test(command) ? m[1] : null;
 }
 
-// Running bridge processes: [{ pid, started (ms), kind }]. Throws when ps cannot run.
-export async function listBridgeProcesses({ exec = execFileP } = {}) {
-  const { stdout } = await exec("ps", ["-axo", "pid=,lstart=,command="], { maxBuffer: 8 * 1024 * 1024 });
+// Without this a Russian system prints "четверг, 24 декабря": no date to read.
+// Only the dates: the C locale for everything would garble non-English paths.
+export const psEnv = (env = process.env) => {
+  const { LC_ALL, ...rest } = env;
+  return { ...rest, ...(LC_ALL ? { LC_CTYPE: LC_ALL } : {}), LC_TIME: "C" };
+};
+
+// No double quotes in it: they would need escaping on the command line.
+const WIN_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+  "$epoch = [DateTime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)",
+  "$rows = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.Name -eq 'node.exe' -or $_.CommandLine -match '(server|pk)[.]js') } | ForEach-Object { [PSCustomObject]@{ pid = $_.ProcessId; started = [int64][Math]::Floor(($_.CreationDate.ToUniversalTime() - $epoch).TotalMilliseconds); command = $_.CommandLine } })",
+  "ConvertTo-Json -Compress -InputObject $rows",
+].join("; ");
+
+// Rows of WIN_SCRIPT -> bridge processes. A node process whose command line
+// Windows does not show (another user, administrator) may be a bridge: then
+// the answer is "unknown" (throws), not "no bridge".
+export function parseWinProcesses(stdout) {
+  const rows = JSON.parse(String(stdout).replace(/^\uFEFF/, "").trim() || "null");
+  if (!Array.isArray(rows)) throw new Error("no process list from PowerShell");
+  if (rows.some((r) => !r.command)) throw new Error("a node process hides its command line");
+  return rows.flatMap((r) => { const kind = bridgeKind(r.command); return kind && Number.isFinite(r.started) ? [{ pid: r.pid, started: r.started, kind }] : []; });
+}
+
+// PowerShell takes a second or so: calls that come together share one answer.
+const WIN_CACHE_MS = 2000;
+let winLook = null;
+function listWindows(exec) {
+  if (winLook && winLook.exec === exec && Date.now() - winLook.at < WIN_CACHE_MS) return winLook.answer;
+  const shell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const answer = exec(shell, ["-NoProfile", "-NonInteractive", "-Command", WIN_SCRIPT], { maxBuffer: 8 * 1024 * 1024, timeout: 15_000, windowsHide: true, encoding: "utf8" })
+    .then(({ stdout }) => parseWinProcesses(stdout));
+  winLook = { exec, at: Date.now(), answer };
+  answer.catch(() => { winLook = null; });
+  return answer;
+}
+
+// Running bridge processes: [{ pid, started (ms), kind }]. Throws when the
+// system does not say: the caller treats that as "unknown".
+export async function listBridgeProcesses({ exec = execFileP, platform = process.platform } = {}) {
+  if (platform === "win32") return listWindows(exec);
+  const { stdout } = await exec("ps", ["-axo", "pid=,lstart=,command="], { maxBuffer: 8 * 1024 * 1024, env: psEnv() });
   const out = [];
   for (const line of String(stdout).split("\n")) {
     const m = line.match(/^\s*(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+(.*)$/);

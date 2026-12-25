@@ -10,10 +10,11 @@
 // There is deliberately no "human" value: the bridge cannot observe who sits
 // at the keyboard.
 //
-// Local only. The action log lives in its own file, never in events.jsonl,
-// because share.js sends events.jsonl line by line. From 0.9 the origin of each
+// The log is local only. The action log lives in its own file, never in
+// events.jsonl, because share.js sends events.jsonl line by line. From 0.9 the origin of each
 // event is also worked out when it is recorded and kept in events.origin.jsonl
-// (keyed by the event id), which share.js never reads; a report uses that and
+// (keyed by the event id). Since 1.1 share.js takes the bare label from there,
+// and nothing else, for an editor who said yes to that; a report uses that and
 // works out the rest (events from before 0.9) when it is read.
 
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -29,7 +30,7 @@ export const OPEN_PREFIX = ".ai-open-"; // one file per call in progress: left b
 export const SERVER_PREFIX = ".ai-server-"; // one empty file per running server of this version
 export const OLD_SESSIONS_FILE = ".ai-old-sessions.json"; // bridge sessions running code that does not log
 export const VERIFIED_FILE = "ai-verified.json"; // in a project folder: when the timeline was last seen equal to a snapshot
-// Keys that must never leave the machine, even if a row ever carries them.
+// Keys never copied from a row into what is sent (share.js adds the bare label itself, after a yes).
 export const LOCAL_ONLY_KEYS = ["origin", "origin_reason", "action_ids", "fate", "client", "client_version", "model", "channel", "caller", "effects", "seqs_read", "partial_read"];
 
 const EPS = 0.005; // seconds: both sides are rounded to 3 decimals, a frame is at least 8 ms

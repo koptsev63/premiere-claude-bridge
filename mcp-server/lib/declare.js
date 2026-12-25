@@ -432,12 +432,12 @@ const today = (d) => new Date(d).toISOString().slice(0, 10);
 // Every string that names a place in this user's home gets "~" instead of the home folder.
 export function stripHome(v, home = homedir()) {
   if (!home || home === "/") return v;
-  if (typeof v === "string") return v.split(home + "/").join("~/").replace(new RegExp("^" + home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "~");
+  if (typeof v === "string") return v.split(home + "/").join("~/").split(home + "\\").join("~\\").replace(new RegExp("^" + home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "~");
   if (Array.isArray(v)) return v.map((x) => stripHome(x, home));
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripHome(x, home)]));
   return v;
 }
-const expandHome = (p) => (typeof p === "string" && p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
+const expandHome = (p) => (typeof p === "string" && /^~[\/\\]/.test(p) ? join(homedir(), p.slice(2)) : p);
 
 // A record made from a journal the bridge keeps gets a copy of its chained
 // files as they are now: the live journal grows, the record must not.

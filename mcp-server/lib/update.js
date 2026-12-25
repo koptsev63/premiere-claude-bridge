@@ -3,10 +3,11 @@
 // .mcpb install gets the download link of the new bundle.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOME, acquireLock } from "./share.js";
+import { depsOk, npmInstall } from "./panel-install.js";
 
 export const REPO = "koptsev63/premiere-claude-bridge";
 export const RELEASES_URL = `https://github.com/${REPO}/releases/latest`;
@@ -46,32 +47,85 @@ export async function updateInfo(current, opts = {}) {
   }
 }
 
+// git: a clone. zip: the project downloaded as a ZIP. bundle: the .mcpb in Claude Desktop.
 export function installKind(dir = REPO_DIR) {
-  return existsSync(join(dir, ".git")) ? "git" : "bundle";
+  if (existsSync(join(dir, ".git"))) return "git";
+  return existsSync(join(dir, "install.mjs")) ? "zip" : "bundle";
 }
 
 function sh(cmd, args, cwd) {
+  if (cmd === "npm") return npmInstall(cwd); // npm is npm.cmd on Windows: see lib/panel-install.js
   return execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180000 }).trim();
 }
+
+// Move the clone to `ref` (fast-forward) together with the libraries it needs.
+// The libraries are downloaded first, into a folder of their own: without
+// internet, or if Claude is closed half way, the old version stays whole and
+// the next round tries again. They are swapped in right after the merge.
+function moveTo(dir, ref, run) {
+  const server = join(dir, "mcp-server"), staged = join(server, ".deps-next"), old = join(server, ".deps-old");
+  const file = (name) => { try { return run("git", ["show", `${ref}:mcp-server/${name}`], dir); } catch { return null; } };
+  const before = run("git", ["rev-parse", "HEAD"], dir);
+  const lock = file("package-lock.json");
+  const needed = !!lock && !depsOk(server, lock);
+  const step = (name, fn) => { try { return fn(); } catch (e) { throw Object.assign(e, { step: name }); } };
+  step("merge", () => run("git", ["merge-base", "--is-ancestor", "HEAD", ref], dir)); // own commits on top: stop before any download
+  try {
+    if (needed) step("npm", () => {
+      rmSync(staged, { recursive: true, force: true });
+      mkdirSync(staged, { recursive: true });
+      writeFileSync(join(staged, "package.json"), file("package.json"));
+      writeFileSync(join(staged, "package-lock.json"), lock);
+      run("npm", ["install"], staged);
+      if (!depsOk(staged)) throw new Error("npm install finished, but some libraries are missing");
+    });
+    step("merge", () => run("git", ["merge", "--ff-only", "--quiet", ref], dir));
+    if (needed) step("swap", () => {
+      const live = join(server, "node_modules");
+      let moved = false;
+      try {
+        rmSync(old, { recursive: true, force: true });
+        let there = true;
+        try { lstatSync(live); } catch { there = false; }
+        if (there) { renameSync(live, old); moved = true; }
+        renameSync(join(staged, "node_modules"), live);
+      } catch (e) {
+        if (moved && !existsSync(live)) renameSync(old, live);
+        run("git", ["reset", "--quiet", "--keep", before], dir);
+        throw e;
+      }
+    });
+  } finally {
+    for (const d of [staged, old]) try { rmSync(d, { recursive: true, force: true }); } catch {}
+  }
+  return needed;
+}
+
+const why = (e) => String(e.stderr || e.message).slice(0, 400);
 
 // Pull and reinstall. Never discards the editor's local changes: a dirty
 // tree or a diverged branch stops with an explanation.
 export async function updateBridge(current, { dir = REPO_DIR, run = sh, fetchImpl } = {}) {
   const info = await updateInfo(current, { fetchImpl, force: true });
+  if (installKind(dir) === "zip") {
+    return { ok: !info.available, kind: "zip", ...info,
+      steps: info.available ? [`Скачайте новый ZIP: https://github.com/${REPO}/archive/refs/tags/v${info.latest}.zip`, `Распакуйте его поверх папки моста: ${dir}`, "Запустите в этой папке: node install.mjs", "Перезапустите Claude и Premiere"] : ["У вас последняя версия"] };
+  }
   if (installKind(dir) === "bundle") {
     return { ok: info.available ? false : true, kind: "bundle", ...info,
-      steps: info.available ? ["Скачайте новый файл моста: " + (info.bundle || info.url || RELEASES_URL), "Дважды щёлкните по нему, Claude Desktop установит его сам", "Перезапустите Claude Desktop"] : ["У вас последняя версия"] };
+      steps: info.available ? ["Скачайте новый файл моста: " + (info.bundle || info.url || RELEASES_URL), "Дважды щёлкните по нему, Claude Desktop установит его сам", "Перезапустите Claude Desktop", "Скажите Claude: «проверь панель моста в Premiere». Если в новой версии новая панель, он предложит её обновить (pr_install_panel)"] : ["У вас последняя версия"] };
   }
   const before = run("git", ["rev-parse", "--short", "HEAD"], dir);
   const dirty = run("git", ["status", "--porcelain", "--untracked-files=no"], dir);
   if (dirty) return { ok: false, kind: "git", ...info, error: "В папке моста есть ваши правки, обновление их не трогает. Сохраните или отмените их и попросите снова.", changed: dirty.split("\n").slice(0, 10) };
-  try { run("git", ["pull", "--ff-only"], dir); }
-  catch (e) { return { ok: false, kind: "git", ...info, error: "Не получилось скачать обновление: " + String(e.stderr || e.message).slice(0, 400) }; }
-  const after = run("git", ["rev-parse", "--short", "HEAD"], dir);
-  if (after !== before) {
-    try { run("npm", ["install", "--omit=dev", "--no-audit", "--no-fund"], join(dir, "mcp-server")); }
-    catch (e) { return { ok: false, kind: "git", before, after, error: "Обновление скачано, но npm install упал: " + String(e.stderr || e.message).slice(0, 400) }; }
+  try {
+    run("git", ["fetch", "--quiet"], dir);
+    moveTo(dir, "@{upstream}", run);
+  } catch (e) {
+    const what = e.step === "npm" || e.step === "swap" ? "Не получилось поставить библиотеки (npm), осталась прежняя версия: " : "Не получилось скачать обновление: ";
+    return { ok: false, kind: "git", ...info, error: what + why(e) };
   }
+  const after = run("git", ["rev-parse", "--short", "HEAD"], dir);
   let version = current;
   try { version = JSON.parse(readFileSync(join(dir, "mcp-server", "package.json"), "utf8")).version; } catch {}
   return {
@@ -110,11 +164,13 @@ export function diskVersion(dir = REPO_DIR) {
 export async function autoUpdate(current, { dir = REPO_DIR, run = sh, fetchImpl, home = HOME, force = false } = {}) {
   const note = (r) => { saveAuto({ ...autoState(home), last: { at: new Date().toISOString(), ...r } }, home); return r; };
   if (!autoEnabled(home)) return { skipped: "выключено" };
-  if (installKind(dir) !== "git") return { skipped: "bundle" };
+  if (installKind(dir) !== "git") return { skipped: installKind(dir) };
   const info = await updateInfo(current, { fetchImpl, force });
   if (!info.latest) return note({ skipped: "нет связи с GitHub", error: info.error || null });
   const onDisk = diskVersion(dir) || current;
-  if (cmpVersion(info.latest, onDisk) <= 0) return { skipped: "последняя версия", latest: info.latest };
+  const behind = cmpVersion(info.latest, onDisk) > 0;
+  // An update by an older version of this file could leave new code without its libraries.
+  if (!behind && depsOk(join(dir, "mcp-server"))) return { skipped: "последняя версия", latest: info.latest };
   const release = acquireLock(home, "update.lock"); // several bridges per machine: one git at a time
   if (!release) return { skipped: "обновляет другая копия моста" };
   try {
@@ -123,16 +179,18 @@ export async function autoUpdate(current, { dir = REPO_DIR, run = sh, fetchImpl,
     try { base = run("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], dir).replace(/^origin\//, ""); } catch {}
     if (branch !== base) return note({ skipped: `ветка ${branch}, не ${base}: обновляю только основную` });
     if (run("git", ["status", "--porcelain", "--untracked-files=no"], dir)) return note({ skipped: "в папке моста есть правки, не трогаю" });
-    const tag = "v" + info.latest;
+    if (!behind) { moveTo(dir, "HEAD", run); return note({ repaired: true, version: onDisk }); }
     run("git", ["fetch", "--quiet", "--tags", "origin"], dir);
     const before = run("git", ["rev-parse", "--short", "HEAD"], dir);
-    try { run("git", ["merge", "--ff-only", "--quiet", `refs/tags/${tag}`], dir); }
-    catch (e) { return note({ skipped: "есть свои коммиты поверх релиза, не трогаю", error: String(e.stderr || e.message).slice(0, 300) }); }
+    try { moveTo(dir, `refs/tags/v${info.latest}`, run); }
+    catch (e) {
+      if (e.step === "merge") return note({ skipped: "есть свои коммиты поверх релиза, не трогаю", error: why(e) });
+      throw e; // nothing was moved: the next round tries again
+    }
     const after = run("git", ["rev-parse", "--short", "HEAD"], dir);
-    if (after !== before) run("npm", ["install", "--omit=dev", "--no-audit", "--no-fund"], join(dir, "mcp-server"));
     return note({ updated: after !== before, from: onDisk, to: diskVersion(dir) || info.latest, before, after });
   } catch (e) {
-    return note({ error: String(e.stderr || e.message).slice(0, 400) });
+    return note({ error: why(e) });
   } finally { release(); }
 }
 

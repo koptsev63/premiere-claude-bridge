@@ -74,7 +74,7 @@ test("scanAgentLogs: Claude Code and Codex lines in the period, without prompt o
     assert.deepEqual(A.describeCalls(r.calls.slice(0, 1)), ["Claude Code session s1: MCP premiere.pr_make_sequence"]);
     const none = A.scanAgentLogs({ from: null, to: null, claudeDir: join(base, "nope"), codexDir: join(base, "nope2") });
     assert.deepEqual([none.calls.length, none.read.claude_code.exists], [0, false]);
-  } finally { rmSync(base, { recursive: true, force: true }); }
+  } finally { rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("otio: clips, gaps, source ranges, file urls and provenance in the bridge's namespace", () => {
@@ -119,7 +119,7 @@ test("eachLine streams a file in chunks, line by line, and passes over a line to
     assert.equal(A.eachLine(f, (l) => ru.push(l), { chunk: 7 }), 0);
     assert.equal(ru.length, 100); assert.ok(ru.every((l) => l === "монтаж"));
     assert.equal(A.eachLine(join(dir, "none.jsonl"), () => {}), null);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("otio: a source start before the media's first frame goes to zero, the frame as read stays in the metadata", () => {

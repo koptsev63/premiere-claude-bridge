@@ -83,7 +83,7 @@ test("storage: unchanged content is not saved twice; record appends decisions; r
     assert.equal(report(dir).snapshots, 3);
     assert.equal(rep.shapes[0].shotsV1, 3);
     assert.match(reportMarkdown(rep), /head trims: 1/);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("sequence shape: J/L cuts and gaps", () => {

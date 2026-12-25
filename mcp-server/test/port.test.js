@@ -19,7 +19,7 @@ const cleanups = [];
 after(async () => { for (const c of cleanups.reverse()) await c(); });
 // These are real server processes: they must never write to the real journal or share state.
 const sandbox = mkdtempSync(join(tmpdir(), "port-test-"));
-cleanups.push(() => rmSync(sandbox, { recursive: true, force: true }));
+cleanups.push(() => rmSync(sandbox, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 
 function freePort() {
   return new Promise((resolve) => {

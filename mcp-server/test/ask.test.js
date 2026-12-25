@@ -24,7 +24,7 @@ function freePort() {
 // Real server process in its own sandbox: never the real journal, state or receiver.
 async function bridge(state) {
   const box = mkdtempSync(join(tmpdir(), "ask-test-"));
-  cleanups.push(() => rmSync(box, { recursive: true, force: true }));
+  cleanups.push(() => rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const home = join(box, "home");
   mkdirSync(home);
   writeFileSync(join(home, "update-check.json"), JSON.stringify({ at: Date.now(), release: { version: "0.0.0" } })); // no question to GitHub from a test
@@ -135,7 +135,7 @@ import * as JR from "../lib/journal.js";
 const at = (m) => new Date(Date.UTC(2026, 11, 24, 12, m)).toISOString();
 function journalWithOrigin() {
   const root = mkdtempSync(join(tmpdir(), "ask-origin-"));
-  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const dir = join(root, "Film");
   mkdirSync(dir);
   const ids = ["e1", "e2", "e3", "e4"];
@@ -161,7 +161,7 @@ test("a yes from before 1.1 goes on without the mark; the mark never covers work
 
 test("a yes to the text that names the mark starts it, a repeated yes keeps it, a no drops it", async () => {
   const home = mkdtempSync(join(tmpdir(), "ask-home-"));
-  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  cleanups.push(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({}) });
   S.saveState({ ...base, consentVersion: 3 }, home);
   await S.setConsent(true, { home, fetchImpl });

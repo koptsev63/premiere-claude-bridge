@@ -124,7 +124,7 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer().l
 
 async function bridge(state) {
   const box = mkdtempSync(join(tmpdir(), "share-panel-"));
-  cleanups.push(() => rmSync(box, { recursive: true, force: true }));
+  cleanups.push(() => rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const home = join(box, "home");
   mkdirSync(home);
   writeFileSync(join(home, "update-check.json"), JSON.stringify({ at: Date.now(), release: { version: "0.0.0" } })); // no question to GitHub from a test

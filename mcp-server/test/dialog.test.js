@@ -58,7 +58,7 @@ test("the windows baseline: the bridge's own folder, created when missing; the o
     process.env.PREMIERE_BRIDGE_HOME = custom;
     try { await rememberBaseline([panel]); } finally { if (before === undefined) delete process.env.PREMIERE_BRIDGE_HOME; else process.env.PREMIERE_BRIDGE_HOME = before; }
     assert.equal(JSON.parse(readFileSync(join(custom, "premiere-windows-baseline.json"), "utf8")).windows[0].id, 2);
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("messages about a dialog are Russian and name the window", () => {

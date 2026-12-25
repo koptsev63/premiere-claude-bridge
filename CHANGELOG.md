@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.1] - 2026-12-25
+
+A no that holds on a busy machine too, and a stricter panel port.
 
 ### Security
 - The panel port 9876 now accepts only the panel (Origin `file://`). Before,

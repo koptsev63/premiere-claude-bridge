@@ -204,7 +204,7 @@ test("the content hash of stored snapshots stays the same, unknown points includ
   try {
     const r = saveSnapshot(dir, { t: "2026-11-02T10:00:00Z", project: "x.prproj", sequences: [S("1", [A, bare("n", 4, 6.12345)])] });
     assert.equal(r.hash, "1b90b435a736e6cc");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 // ---- 5. size -------------------------------------------------------------------

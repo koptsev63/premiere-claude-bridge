@@ -58,5 +58,5 @@ test("gate on real files: H.264 passes, VP9 is refused with a copy command, low 
     assert.equal(c.ok, false); assert.match(c.reason, /GB free/);
     const d = gate(join(dir, "missing.mp4"));
     assert.equal(d.ok, false); assert.match(d.reason, /not found/);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });

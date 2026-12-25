@@ -156,7 +156,7 @@ test("runEval: a partial read logs what it compared; a sequence over the limit i
     assert.equal(await AI.runEval(EDIT, prepareEvalCode(EDIT).code, { call, root }), "done");
     assert.match(sent[1].split("\n")[0], /skip: \{"o": 1\}/);
     assert.equal(logged(root)[1].partial_read, true);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("runEval: the active sequence paused, nothing compared: effect unknown, but the row keeps its project", async () => {
@@ -172,7 +172,7 @@ test("runEval: the active sequence paused, nothing compared: effect unknown, but
     assert.equal(rows.length, 2, "both rows land in the project's log");
     for (const r of rows) { assert.equal(r.effects, null); assert.equal(r.project, "x.prproj"); assert.equal(r.partial_read, undefined); }
     assert.ok(!existsSync(join(root, O.UNROUTED_FILE)));
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("runEval: a read cut while Premiere is slow does not pause the sequence", async () => {
@@ -186,7 +186,7 @@ test("runEval: a read cut while Premiere is slow does not pause the sequence", a
     await AI.runEval(EDIT, prepareEvalCode(EDIT).code, { call, root });
     assert.match(sent[1].split("\n")[0], /skip: \{\}/, "tried again on the next call");
     for (const r of logged(root)) { assert.equal(r.effects, null); assert.equal(r.project, "x.prproj"); }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("PANEL_BUSY never reached Premiere: nothing is logged, the error reaches the caller", async () => {
@@ -198,7 +198,7 @@ test("PANEL_BUSY never reached Premiere: nothing is logged, the error reaches th
     assert.equal(await AI.trackTool("pr_make_sequence", { name: "S" }, { run: async () => { throw busy; }, root }, async () => res), res);
     assert.ok(!existsSync(join(root, O.UNROUTED_FILE)));
     assert.ok(!existsSync(join(root, "x")));
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("a structure tool reads only its targets; a target that cannot be read whole leaves the effect unknown", async () => {
@@ -219,7 +219,7 @@ test("a structure tool reads only its targets; a target that cannot be read whol
     await AI.trackTool("pr_delete_sequence", { name: "S" }, { run: async (b) => big.run(b), root }, async () => ({ content: [] }));
     a = logged(root)[2];
     assert.equal(a.effects, null); assert.equal(a.project, "x.prproj");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 // ---- origin --------------------------------------------------------------
@@ -256,7 +256,7 @@ test("origin report counts calls read only in part, and says so only when there 
     assert.equal(o.actions.partlyRead, 1);
     assert.match(O.originMarkdown(o), /read only in part 1/);
     assert.doesNotMatch(O.originMarkdown({ ...o, actions: { ...o.actions, partlyRead: 0 } }), /read only in part/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test("the read limit: 350 ms by default, an env value is clamped, a bad one is ignored", () => {
@@ -287,5 +287,5 @@ test("a journal snapshot over its limit stops by itself, saves nothing and says 
     assert.ok(!existsSync(join(root, "j")));
     await journalSnapshot(async (b, o) => { timeout = o.timeoutMs; return P.raw(b); }, { dir: join(root, "j"), limitMs: 120000 }).catch(() => {});
     assert.ok(timeout > 120000);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });

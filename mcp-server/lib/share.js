@@ -260,13 +260,21 @@ function lockState(home) {
 // Re-read, change, write: the autopilot and a consent click may overlap,
 // and a stale copy must never bring back a "yes" the editor took away.
 // fn gets the state and the guard; it may run again if the lock was lost.
+// What is on disk right now, as text: tells whether somebody wrote since we read.
+function stamp(home) {
+  return [guardPath(home), statePath(home)].map((f) => { try { return readFileSync(f, "utf8"); } catch { return null; } }).join("\0");
+}
+const STATE_TRIES = 50;
 export function updateState(fn, home = HOME) {
   const lock = lockState(home);
   try {
     for (let i = 0; ; i++) {
+      const seen = stamp(home);
       const { s, g } = readState(home);
       fn(s, g);
-      if (i < 2 && !lock.mine()) continue; // held too long and taken over: start again from what is there now
+      // Somebody wrote in between: without the lock (a busy machine), or past ours.
+      // Start again from what is there now, or an old yes would cover a fresh no.
+      if (i < STATE_TRIES && (stamp(home) !== seen || (i < 2 && !lock.mine()))) continue;
       if (JSON.stringify(g) !== JSON.stringify(loadGuard(home))) writeJson(guardPath(home), g); // first: a crash here leaves the no, not the yes
       return saveState(s, home);
     }
